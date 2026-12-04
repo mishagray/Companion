@@ -119,6 +119,22 @@ struct MCPServerEntryParserTests {
         #expect(server.warnings.isEmpty)
     }
 
+    @Test func emptyCommandIsTreatedAsAbsentWhenInferringTransport() throws {
+        let server = try server(#"{"command": "  ", "url": "https://example.com/mcp"}"#)
+        #expect(server.configuration == .streamableHTTP(.init(url: "https://example.com/mcp")))
+    }
+
+    @Test func nonScalarArgsAreAnIssue() throws {
+        for args in [#"["a", {"x": 1}, "b"]"#, #"["a", null]"#, #"["a", ["b"]]"#] {
+            let result = try parse(#"{"command": "run", "args": \#(args)}"#)
+            guard case .failure(let issue) = result else {
+                Issue.record("expected an issue for args \(args)")
+                continue
+            }
+            #expect(issue.message == "server: args must be strings")
+        }
+    }
+
     // MARK: - Shell quoting
 
     @Test func argsWithSpacesAreShellQuoted() throws {
@@ -272,6 +288,8 @@ struct MCPServerEntryParserTests {
         #expect(environment.loadJSON(at: environment.url("bad.json"), issues: &issues) == nil)
         #expect(environment.loadJSON(at: environment.url("locked.json"), issues: &issues) == nil)
         #expect(issues.map(\.location) == ["~/bad.json", "~/locked.json"])
-        #expect(issues.first?.message == "Invalid JSON")
+        let message = issues.first?.message ?? ""
+        #expect(message.hasPrefix("Invalid JSON: "))
+        #expect(message.count > "Invalid JSON: ".count)
     }
 }

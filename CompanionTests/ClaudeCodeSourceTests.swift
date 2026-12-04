@@ -75,6 +75,53 @@ struct ClaudeCodeSourceTests {
         #expect(beta.configuration == .stdio(.init(command: "beta", args: ["/Users/tester/dev/b"])))
     }
 
+    // MARK: - Project approval
+
+    private func projectScan(
+        projectEntry: String, settings: String? = nil
+    ) -> [String: [ImportWarning]] {
+        var files = [
+            "\(home)/.claude.json":
+                #"{"projects": {"/Users/tester/dev/a": \#(projectEntry)}}"#,
+            "\(home)/dev/a/.mcp.json":
+                #"{"mcpServers": {"on": {"command": "on"}, "off": {"command": "off"}, "new": {"command": "new"}}}"#,
+        ]
+        if let settings { files["\(home)/.claude/settings.json"] = settings }
+        let scan = scan(files)
+        return Dictionary(uniqueKeysWithValues: scan.servers.map { ($0.name, $0.warnings) })
+    }
+
+    @Test func projectServersApprovalFollowsEnabledAndDisabledLists() {
+        let warnings = projectScan(
+            projectEntry: #"{"enabledMcpjsonServers": ["on"], "disabledMcpjsonServers": ["off"]}"#)
+        #expect(warnings["on"] == [])
+        #expect(warnings["off"] == [.notApprovedInClient])
+        #expect(warnings["new"] == [.notApprovedInClient])
+    }
+
+    @Test func enableAllApprovesEverythingExceptDisabledServers() {
+        let inProject = projectScan(
+            projectEntry: #"{"enableAllProjectMcpServers": true, "disabledMcpjsonServers": ["off"]}"#)
+        #expect(inProject["on"] == [])
+        #expect(inProject["new"] == [])
+        #expect(inProject["off"] == [.notApprovedInClient])
+
+        let inSettings = projectScan(
+            projectEntry: #"{}"#, settings: #"{"enableAllProjectMcpServers": true}"#)
+        #expect(inSettings.values.allSatisfy { $0.isEmpty })
+    }
+
+    @Test func localAndUserServersAreNeverFlaggedNotApproved() {
+        let scan = scan([
+            "\(home)/.claude.json": #"""
+            {"mcpServers": {"u": {"command": "u"}},
+             "projects": {"/Users/tester/dev/a": {"mcpServers": {"l": {"command": "l"}}}}}
+            """#
+        ])
+        #expect(scan.servers.count == 2)
+        #expect(scan.servers.allSatisfy { !$0.warnings.contains(.notApprovedInClient) })
+    }
+
     @Test func missingConfigGivesNoServersAndNoIssues() {
         let scan = scan([:])
         #expect(scan.servers.isEmpty)
@@ -85,7 +132,8 @@ struct ClaudeCodeSourceTests {
     @Test func malformedConfigIsAnIssue() {
         let scan = scan(["\(home)/.claude.json": "{ not json"])
         #expect(scan.servers.isEmpty)
-        #expect(scan.issues == [ImportIssue(location: "~/.claude.json", message: "Invalid JSON")])
+        #expect(scan.issues.map(\.location) == ["~/.claude.json"])
+        #expect(scan.issues.first?.message.hasPrefix("Invalid JSON") == true)
     }
 
     @Test func unreadableProjectFileIsAnIssueAndOthersStillLoad() throws {
@@ -192,6 +240,30 @@ struct ClaudeCodeSourceTests {
         let scan = scan([installedPath: installedPlugins([("gone@m", "\(home)/nowhere")])])
         #expect(scan.servers.isEmpty)
         #expect(scan.issues.isEmpty)
+    }
+
+    @Test func manifestPathToMCPJSONIsNotReadTwice() {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.mcp.json": #"{"mail": {"command": "mail"}}"#,
+            "\(pluginRoot)/.claude-plugin/plugin.json":
+                #"{"name": "apple-mail", "mcpServers": "./foo/../.mcp.json"}"#,
+        ])
+        #expect(scan.servers.count == 1)
+        #expect(scan.issues.isEmpty)
+    }
+
+    @Test func manifestPathOutsideThePluginFolderIsAnIssue() {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.claude-plugin/plugin.json":
+                #"{"name": "apple-mail", "mcpServers": "../../other/servers.json"}"#,
+            "\(home)/.claude/plugins/cache/market/other/servers.json":
+                #"{"mail": {"command": "mail"}}"#,
+        ])
+        #expect(scan.servers.isEmpty)
+        #expect(scan.issues.count == 1)
+        #expect(scan.issues.first?.location.hasSuffix("plugin.json") == true)
     }
 
     @Test func malformedClaudeJSONStillLoadsPlugins() {

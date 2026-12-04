@@ -150,6 +150,7 @@
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(row.server.configuration.displayValue)
                     if row.server.origins.count > 1 {
                         Text(
                             "Also in: "

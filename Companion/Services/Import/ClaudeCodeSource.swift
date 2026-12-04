@@ -7,6 +7,10 @@ import Foundation
 /// - Project scope: `<path>/.mcp.json` for each project in `~/.claude.json`.
 ///   Reading a project under a protected folder such as `~/Documents`
 ///   can show a macOS folder-access prompt.
+///   A server that the project hasn't approved gets a `notApprovedInClient` warning.
+///   It is approved when `enabledMcpjsonServers` lists it, or when
+///   `enableAllProjectMcpServers` is true in the project entry or `~/.claude/settings.json`,
+///   and `disabledMcpjsonServers` doesn't list it.
 /// - Plugins: servers bundled with plugins in
 ///   `~/.claude/plugins/installed_plugins.json`, unless the plugin is set to
 ///   `false` in `enabledPlugins` in `~/.claude/settings.json`.
@@ -15,12 +19,16 @@ struct ClaudeCodeSource: MCPConfigSource {
 
     func discover(in environment: ImportEnvironment) -> ImportScan {
         var scan = ImportScan()
-        discoverConfig(in: environment, into: &scan)
-        discoverPlugins(in: environment, into: &scan)
+        let settings = environment.loadJSON(
+            at: environment.url(".claude/settings.json"), issues: &scan.issues)
+        discoverConfig(in: environment, settings: settings, into: &scan)
+        discoverPlugins(in: environment, settings: settings, into: &scan)
         return scan
     }
 
-    private func discoverConfig(in environment: ImportEnvironment, into scan: inout ImportScan) {
+    private func discoverConfig(
+        in environment: ImportEnvironment, settings: ImportJSON?, into scan: inout ImportScan
+    ) {
         let configURL = environment.url(".claude.json")
         let location = environment.displayPath(configURL)
         scan.checkedLocations.append(location)
@@ -53,18 +61,36 @@ struct ClaudeCodeSource: MCPConfigSource {
             if let projectDocument = environment.loadJSON(at: projectFile, issues: &scan.issues),
                 let map = MCPServerEntryParser.serverMap(in: projectDocument)
             {
-                scan.add(
-                    MCPServerEntryParser.parseServers(
-                        map,
-                        context: .init(
-                            client: client, origin: .project(projectPath: path),
-                            variables: variables,
-                            location: environment.displayPath(projectFile))))
+                var parsed = MCPServerEntryParser.parseServers(
+                    map,
+                    context: .init(
+                        client: client, origin: .project(projectPath: path),
+                        variables: variables,
+                        location: environment.displayPath(projectFile)))
+                let entry = projects[path]
+                let enabled = Self.names(entry?["enabledMcpjsonServers"])
+                let disabled = Self.names(entry?["disabledMcpjsonServers"])
+                let enableAll =
+                    entry?["enableAllProjectMcpServers"]?.boolValue == true
+                    || settings?["enableAllProjectMcpServers"]?.boolValue == true
+                for index in parsed.servers.indices {
+                    let name = parsed.servers[index].name
+                    let approved = (enabled.contains(name) || enableAll) && !disabled.contains(name)
+                    if !approved { parsed.servers[index].warnings.append(.notApprovedInClient) }
+                }
+                scan.add(parsed)
             }
         }
     }
 
-    private func discoverPlugins(in environment: ImportEnvironment, into scan: inout ImportScan) {
+    /// The strings in a JSON array, such as `enabledMcpjsonServers`.
+    private static func names(_ value: ImportJSON?) -> Set<String> {
+        Set(value?.arrayValue?.compactMap(\.stringValue) ?? [])
+    }
+
+    private func discoverPlugins(
+        in environment: ImportEnvironment, settings: ImportJSON?, into scan: inout ImportScan
+    ) {
         let installedURL = environment.url(".claude/plugins/installed_plugins.json")
         scan.checkedLocations.append(environment.displayPath(installedURL))
 
@@ -74,10 +100,7 @@ struct ClaudeCodeSource: MCPConfigSource {
             return
         }
 
-        let settingsURL = environment.url(".claude/settings.json")
-        let enabledPlugins =
-            environment.loadJSON(at: settingsURL, issues: &scan.issues)?["enabledPlugins"]?
-            .objectValue ?? [:]
+        let enabledPlugins = settings?["enabledPlugins"]?.objectValue ?? [:]
 
         for key in plugins.keys.sorted() {
             // A plugin missing from enabledPlugins counts as enabled.
@@ -108,9 +131,22 @@ struct ClaudeCodeSource: MCPConfigSource {
                     manifestContext.location = environment.displayPath(manifestURL)
                     scan.add(MCPServerEntryParser.parseServers(map, context: manifestContext))
                 case .string(let relativePath)?:
+                    let target = root.appending(path: relativePath).standardizedFileURL
+                    // `.mcp.json` was already read above.
+                    if target == root.appending(path: ".mcp.json").standardizedFileURL { break }
+                    var rootPath = root.standardizedFileURL.path(percentEncoded: false)
+                    if rootPath.hasSuffix("/") { rootPath.removeLast() }
+                    guard target.path(percentEncoded: false).hasPrefix(rootPath + "/") else {
+                        scan.issues.append(
+                            ImportIssue(
+                                location: environment.displayPath(manifestURL),
+                                message: "mcpServers path \"\(relativePath)\" is outside the plugin folder"
+                            ))
+                        break
+                    }
                     addServers(
-                        inFileAt: root.appending(path: relativePath).standardizedFileURL,
-                        context: context, environment: environment, scan: &scan)
+                        inFileAt: target, context: context, environment: environment,
+                        scan: &scan)
                 default:
                     break
                 }

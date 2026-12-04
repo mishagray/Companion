@@ -28,6 +28,37 @@ struct ImportServersModelTests {
         #expect(merged[1].origins == [.user, .project(projectPath: "/work/app")])
     }
 
+    @Test func mergedOriginsAreSortedSoDiscoveryOrderDoesNotMatter() {
+        let project = ImportOrigin.project(projectPath: "/work/app")
+        let forward = ImportServersModel.merge([
+            makeDiscoveredServer("memory", origin: .plugin(name: "p")),
+            makeDiscoveredServer("memory", origin: project),
+            makeDiscoveredServer("memory", origin: .user),
+        ])
+        let backward = ImportServersModel.merge([
+            makeDiscoveredServer("memory", origin: .user),
+            makeDiscoveredServer("memory", origin: project),
+            makeDiscoveredServer("memory", origin: .plugin(name: "p")),
+        ])
+        #expect(forward[0].origins == [.user, project, .plugin(name: "p")])
+        #expect(backward[0].origins == forward[0].origins)
+    }
+
+    @Test func scanRemovesDuplicateIssuesKeepingFirstSeenOrder() async {
+        let first = ImportIssue(location: "~/.claude/settings.json", message: "Invalid JSON: x")
+        let second = ImportIssue(location: "~/.claude.json", message: "Invalid JSON: y")
+        var one = ImportScan()
+        one.issues = [first, second]
+        var two = ImportScan()
+        two.issues = [first]
+        let model = model([
+            StubSource(client: .claudeCode, result: one),
+            StubSource(client: .claudeDesktop, result: two),
+        ])
+        await model.scan(isAlreadyAdded: { _ in false })
+        #expect(model.issues == [first, second])
+    }
+
     @Test func mergeKeepsDifferentClientsNamesAndConfigurationsApart() {
         let merged = ImportServersModel.merge([
             makeDiscoveredServer("memory", client: .claudeCode),

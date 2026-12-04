@@ -67,7 +67,8 @@ final class ImportServersModel {
 
         groups = Self.groups(
             for: Self.merge(scans.flatMap(\.servers)), isAlreadyAdded: isAlreadyAdded)
-        issues = scans.flatMap(\.issues)
+        var seenIssues: Set<ImportIssue> = []
+        issues = scans.flatMap(\.issues).filter { seenIssues.insert($0).inserted }
         checkedLocations = scans.flatMap(\.checkedLocations)
         selectedIDs = []
         isScanning = false
@@ -88,7 +89,8 @@ final class ImportServersModel {
     }
 
     /// Combines servers with the same `id` (client, name, configuration, and token),
-    /// keeping every origin and warning once, in the order first seen.
+    /// keeping every origin and warning once. Origins are sorted by group order and name,
+    /// so the group a server lands in doesn't depend on discovery order.
     static func merge(_ servers: [DiscoveredServer]) -> [DiscoveredServer] {
         var merged: [DiscoveredServer] = []
         var indexByID: [String: Int] = [:]
@@ -103,6 +105,11 @@ final class ImportServersModel {
             } else {
                 indexByID[server.id] = merged.count
                 merged.append(server)
+            }
+        }
+        for index in merged.indices {
+            merged[index].origins.sort {
+                ($0.sortRank, $0.displayName) < ($1.sortRank, $1.displayName)
             }
         }
         return merged

@@ -86,8 +86,30 @@ struct ImportEnvironment: Sendable {
         do {
             return try ImportJSON(data: data)
         } catch {
-            issues.append(ImportIssue(location: displayPath(url), message: "Invalid JSON"))
+            issues.append(
+                ImportIssue(
+                    location: displayPath(url), message: "Invalid JSON: \(Self.reason(for: error))"))
             return nil
         }
+    }
+
+    /// A short description of why a file isn't valid JSON.
+    private static func reason(for error: any Error) -> String {
+        if let decoding = error as? DecodingError {
+            let context: DecodingError.Context
+            switch decoding {
+            case .typeMismatch(_, let value), .valueNotFound(_, let value),
+                .keyNotFound(_, let value), .dataCorrupted(let value):
+                context = value
+            @unknown default:
+                return error.localizedDescription
+            }
+            if let underlying = context.underlyingError {
+                let description = (underlying as NSError).userInfo[NSDebugDescriptionErrorKey] as? String
+                return description ?? underlying.localizedDescription
+            }
+            return context.debugDescription
+        }
+        return error.localizedDescription
     }
 }

@@ -59,12 +59,15 @@ enum ImportWarning: Hashable, Sendable {
     case unresolvedVariable(name: String)
     case unsupportedField(name: String)
     case disabledInClient
+    /// A project `.mcp.json` server that Claude Code hasn't approved.
+    case notApprovedInClient
 
     func message(client: ImportClient) -> String {
         switch self {
         case .unresolvedVariable(let name): "Needs variable: \(name)"
         case .unsupportedField(let name): "\(name) not supported"
         case .disabledInClient: "Disabled in \(client.displayName)"
+        case .notApprovedInClient: "Not approved in \(client.displayName)"
         }
     }
 }

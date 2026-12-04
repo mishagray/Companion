@@ -67,7 +67,8 @@ enum MCPServerEntryParser {
         let transport: Transport
         switch type {
         case nil:
-            if command != nil {
+            // An empty command doesn't count, so `{"command": "", "url": …}` is an HTTP server.
+            if command?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
                 transport = .stdio
             } else if url != nil {
                 transport = .http
@@ -93,7 +94,11 @@ enum MCPServerEntryParser {
                 return issue("stdio server has no command")
             }
             // Companion runs stdio servers through `/bin/sh -c`, so command and args are quoted.
-            let args = object["args"]?.arrayValue?
+            let rawArgs = object["args"]?.arrayValue
+            if let rawArgs, rawArgs.contains(where: { $0.scalarText == nil }) {
+                return issue("args must be strings")
+            }
+            let args = rawArgs?
                 .compactMap(\.scalarText)
                 .map(expander.expand)
             configuration = .stdio(
