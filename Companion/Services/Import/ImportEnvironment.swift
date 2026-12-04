@@ -3,16 +3,42 @@ import Foundation
 /// Reads files for import. Tests use an in-memory implementation.
 protocol FileReading: Sendable {
     /// Returns nil when no file exists at `url`.
-    /// Throws when the file exists but can't be read.
+    /// Throws when the file can't be read for any other reason,
+    /// such as a permission error or a denied folder-access prompt.
     func data(at url: URL) throws -> Data?
 }
 
 struct LocalFileReader: FileReading {
+    /// Reads without a `fileExists` check, because that returns false for files
+    /// in folders the app can't reach, which would hide permission denials.
+    /// Only "no such file" errors give nil.
     func data(at url: URL) throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-            return nil
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            if Self.isNoSuchFile(error) { return nil }
+            throw error
         }
-        return try Data(contentsOf: url)
+    }
+
+    /// True for a missing file, or a path that goes through something that isn't a directory.
+    private static func isNoSuchFile(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain,
+            nsError.code == CocoaError.fileReadNoSuchFile.rawValue
+                || nsError.code == CocoaError.fileNoSuchFile.rawValue
+        {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain,
+            nsError.code == Int(ENOENT) || nsError.code == Int(ENOTDIR)
+        {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error {
+            return isNoSuchFile(underlying)
+        }
+        return false
     }
 }
 
