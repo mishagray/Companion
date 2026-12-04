@@ -7,12 +7,16 @@ import Foundation
 /// - Project scope: `<path>/.mcp.json` for each project in `~/.claude.json`.
 ///   Reading a project under a protected folder such as `~/Documents`
 ///   can show a macOS folder-access prompt.
+/// - Plugins: servers bundled with plugins in
+///   `~/.claude/plugins/installed_plugins.json`, unless the plugin is set to
+///   `false` in `enabledPlugins` in `~/.claude/settings.json`.
 struct ClaudeCodeSource: MCPConfigSource {
     var client: ImportClient { .claudeCode }
 
     func discover(in environment: ImportEnvironment) -> ImportScan {
         var scan = ImportScan()
         discoverConfig(in: environment, into: &scan)
+        discoverPlugins(in: environment, into: &scan)
         return scan
     }
 
@@ -58,5 +62,76 @@ struct ClaudeCodeSource: MCPConfigSource {
                             location: environment.displayPath(projectFile))))
             }
         }
+    }
+
+    private func discoverPlugins(in environment: ImportEnvironment, into scan: inout ImportScan) {
+        let installedURL = environment.url(".claude/plugins/installed_plugins.json")
+        scan.checkedLocations.append(environment.displayPath(installedURL))
+
+        guard let installed = environment.loadJSON(at: installedURL, issues: &scan.issues),
+            let plugins = installed["plugins"]?.objectValue
+        else {
+            return
+        }
+
+        let settingsURL = environment.url(".claude/settings.json")
+        let enabledPlugins =
+            environment.loadJSON(at: settingsURL, issues: &scan.issues)?["enabledPlugins"]?
+            .objectValue ?? [:]
+
+        for key in plugins.keys.sorted() {
+            // A plugin missing from enabledPlugins counts as enabled.
+            if enabledPlugins[key]?.boolValue == false { continue }
+            let name = String(key.split(separator: "@", maxSplits: 1).first ?? Substring(key))
+
+            for install in plugins[key]?.arrayValue ?? [] {
+                guard let installPath = install["installPath"]?.stringValue else { continue }
+                let root = URL(filePath: installPath, directoryHint: .isDirectory)
+                let context = MCPServerEntryParser.Context(
+                    client: client,
+                    origin: .plugin(name: name),
+                    variables: ["CLAUDE_PLUGIN_ROOT": installPath],
+                    location: ""
+                )
+
+                addServers(
+                    inFileAt: root.appending(path: ".mcp.json"),
+                    context: context, environment: environment, scan: &scan)
+
+                let manifestURL = root.appending(path: ".claude-plugin/plugin.json")
+                guard let manifest = environment.loadJSON(at: manifestURL, issues: &scan.issues)
+                else { continue }
+
+                switch manifest["mcpServers"] {
+                case .object(let map)?:
+                    var manifestContext = context
+                    manifestContext.location = environment.displayPath(manifestURL)
+                    scan.add(MCPServerEntryParser.parseServers(map, context: manifestContext))
+                case .string(let relativePath)?:
+                    addServers(
+                        inFileAt: root.appending(path: relativePath).standardizedFileURL,
+                        context: context, environment: environment, scan: &scan)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Adds servers from a file that is either `{ "mcpServers": { … } }` or a bare server map.
+    private func addServers(
+        inFileAt url: URL,
+        context: MCPServerEntryParser.Context,
+        environment: ImportEnvironment,
+        scan: inout ImportScan
+    ) {
+        guard let document = environment.loadJSON(at: url, issues: &scan.issues),
+            let map = MCPServerEntryParser.serverMap(in: document)
+        else {
+            return
+        }
+        var fileContext = context
+        fileContext.location = environment.displayPath(url)
+        scan.add(MCPServerEntryParser.parseServers(map, context: fileContext))
     }
 }

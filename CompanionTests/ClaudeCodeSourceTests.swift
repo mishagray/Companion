@@ -110,4 +110,97 @@ struct ClaudeCodeSourceTests {
         #expect(scan.issues.count == 1)
         #expect(scan.issues.first?.location == "~/.claude.json")
     }
+
+    // MARK: - Plugins
+
+    private var pluginRoot: String { "\(home)/.claude/plugins/cache/market/apple-mail/1.0.0" }
+
+    private func installedPlugins(_ keysAndPaths: [(String, String)]) -> String {
+        let entries = keysAndPaths.map { key, path in
+            #""\#(key)": [{"scope": "user", "installPath": "\#(path)", "version": "1.0.0"}]"#
+        }
+        return #"{"version": 2, "plugins": {\#(entries.joined(separator: ", "))}}"#
+    }
+
+    private var installedPath: String { "\(home)/.claude/plugins/installed_plugins.json" }
+
+    @Test func readsPluginMCPJSONAndFillsInPluginRoot() throws {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@apple-mail-mcp", pluginRoot)]),
+            "\(pluginRoot)/.mcp.json": #"""
+            {"mcpServers": {"apple-mail": {
+               "command": "${CLAUDE_PLUGIN_ROOT}/bin/apple-mail",
+               "args": ["--project", "${CLAUDE_PROJECT_DIR:-.}"]}}}
+            """#,
+        ])
+        #expect(scan.issues.isEmpty)
+        let server = try #require(scan.servers.first)
+        #expect(scan.servers.count == 1)
+        #expect(server.name == "apple-mail")
+        #expect(server.origins == [.plugin(name: "apple-mail")])
+        #expect(
+            server.configuration
+                == .stdio(.init(command: "\(pluginRoot)/bin/apple-mail", args: ["--project", "."])))
+        #expect(server.warnings.isEmpty)
+        #expect(scan.checkedLocations.contains("~/.claude/plugins/installed_plugins.json"))
+    }
+
+    @Test func readsBarePluginMCPJSON() {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.mcp.json": #"{"mail": {"type": "http", "url": "https://mail.example.com/mcp"}}"#,
+        ])
+        #expect(scan.servers.map(\.name) == ["mail"])
+    }
+
+    @Test func readsInlineServersFromPluginManifest() {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.claude-plugin/plugin.json": #"""
+            {"name": "apple-mail", "mcpServers": {"mail": {"command": "${CLAUDE_PLUGIN_ROOT}/mail"}}}
+            """#,
+        ])
+        #expect(scan.servers.map(\.configuration) == [.stdio(.init(command: "\(pluginRoot)/mail"))])
+    }
+
+    @Test func readsServersFromPathInPluginManifest() {
+        let scan = scan([
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.claude-plugin/plugin.json":
+                #"{"name": "apple-mail", "mcpServers": "./config/servers.json"}"#,
+            "\(pluginRoot)/config/servers.json": #"{"mcpServers": {"mail": {"command": "mail"}}}"#,
+        ])
+        #expect(scan.servers.map(\.name) == ["mail"])
+        #expect(scan.issues.isEmpty)
+    }
+
+    @Test func skipsPluginsDisabledInSettings() {
+        let off = "\(home)/.claude/plugins/cache/m/off/1"
+        let on = "\(home)/.claude/plugins/cache/m/on/1"
+        let unlisted = "\(home)/.claude/plugins/cache/m/unlisted/1"
+        let scan = scan([
+            installedPath: installedPlugins([("off@m", off), ("on@m", on), ("unlisted@m", unlisted)]),
+            "\(home)/.claude/settings.json": #"{"enabledPlugins": {"off@m": false, "on@m": true}}"#,
+            "\(off)/.mcp.json": #"{"off-server": {"command": "off"}}"#,
+            "\(on)/.mcp.json": #"{"on-server": {"command": "on"}}"#,
+            "\(unlisted)/.mcp.json": #"{"unlisted-server": {"command": "unlisted"}}"#,
+        ])
+        #expect(scan.servers.map(\.name) == ["on-server", "unlisted-server"])
+    }
+
+    @Test func missingInstallPathIsSkippedSilently() {
+        let scan = scan([installedPath: installedPlugins([("gone@m", "\(home)/nowhere")])])
+        #expect(scan.servers.isEmpty)
+        #expect(scan.issues.isEmpty)
+    }
+
+    @Test func malformedClaudeJSONStillLoadsPlugins() {
+        let scan = scan([
+            "\(home)/.claude.json": "{ not json",
+            installedPath: installedPlugins([("apple-mail@m", pluginRoot)]),
+            "\(pluginRoot)/.mcp.json": #"{"mail": {"command": "mail"}}"#,
+        ])
+        #expect(scan.servers.map(\.name) == ["mail"])
+        #expect(scan.issues.map(\.location) == ["~/.claude.json"])
+    }
 }
