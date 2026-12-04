@@ -1,0 +1,108 @@
+import Foundation
+
+/// An AI client whose MCP configuration Companion can import.
+/// Cases are listed in the order the import list shows them.
+enum ImportClient: String, CaseIterable, Hashable, Sendable {
+    case claudeCode
+    case claudeDesktop
+
+    var displayName: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .claudeDesktop: "Claude Desktop"
+        }
+    }
+}
+
+/// Where in a client's configuration a server was found.
+enum ImportOrigin: Hashable, Sendable {
+    /// User scope, such as top-level `mcpServers` in `~/.claude.json`.
+    case user
+    /// A project entry in `~/.claude.json` (`projects[path].mcpServers`).
+    case local(projectPath: String)
+    /// A `.mcp.json` file in a project folder.
+    case project(projectPath: String)
+    /// A server bundled with an installed plugin.
+    case plugin(name: String)
+    /// Claude Desktop's config file.
+    case desktop
+
+    var displayName: String {
+        switch self {
+        case .user: "User"
+        case .local(let path): "Local: \(Self.abbreviate(path))"
+        case .project(let path): "Project: \(Self.abbreviate(path))"
+        case .plugin(let name): "Plugin: \(name)"
+        case .desktop: "Desktop"
+        }
+    }
+
+    /// Orders sections in the import list.
+    var sortRank: Int {
+        switch self {
+        case .user: 0
+        case .local: 1
+        case .project: 2
+        case .plugin: 3
+        case .desktop: 4
+        }
+    }
+
+    private static func abbreviate(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
+}
+
+/// Something about a discovered server the user may need to fix after importing.
+/// Warnings never block an import.
+enum ImportWarning: Hashable, Sendable {
+    case unresolvedVariable(name: String)
+    case unsupportedField(name: String)
+    case disabledInClient
+
+    func message(client: ImportClient) -> String {
+        switch self {
+        case .unresolvedVariable(let name): "Needs variable: \(name)"
+        case .unsupportedField(let name): "\(name) not supported"
+        case .disabledInClient: "Disabled in \(client.displayName)"
+        }
+    }
+}
+
+/// A file or entry that couldn't be imported. Other results are unaffected.
+struct ImportIssue: Error, Hashable, Sendable {
+    /// The display path of the file, such as `~/.claude.json`.
+    var location: String
+    var message: String
+}
+
+/// A server found in another client's configuration.
+struct DiscoveredServer: Identifiable, Hashable, Sendable {
+    var name: String
+    var client: ImportClient
+    /// Every place the server was found. Never empty.
+    var origins: [ImportOrigin]
+    var configuration: Server.Configuration
+    /// A token taken from an `Authorization: Bearer …` header.
+    var bearerToken: String?
+    var warnings: [ImportWarning]
+
+    /// Equal for servers that `ImportServersModel.merge` combines.
+    /// Hashed so tokens don't appear in the identifier.
+    var id: String {
+        "\(client.rawValue)|\(name)|\(configuration)|\(bearerToken ?? "")".sha256Hash
+    }
+}
+
+/// The result of scanning one client's configuration.
+struct ImportScan: Sendable {
+    var servers: [DiscoveredServer] = []
+    var issues: [ImportIssue] = []
+    /// Display paths of the main files the source looked for.
+    var checkedLocations: [String] = []
+
+    mutating func add(_ parsed: (servers: [DiscoveredServer], issues: [ImportIssue])) {
+        servers += parsed.servers
+        issues += parsed.issues
+    }
+}
