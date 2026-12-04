@@ -73,6 +73,9 @@ A server found by a scan.
   - `.unresolvedVariable(name: String)`: a `${VAR}` that was left as written
   - `.unsupportedField(name: String)`: for example `headersHelper` or `oauth`
   - `.disabledInClient`: the entry has `"disabled": true`
+  - `.notApprovedInClient`: a project `.mcp.json` server that isn't in the project's
+    `enabledMcpjsonServers` (and `enableAllProjectMcpServers` isn't true),
+    or that is in `disabledMcpjsonServers`
 
 Warnings never block an import.
 They show up as badges so the user knows the server may need edits.
@@ -248,7 +251,7 @@ Servers from different clients stay separate rows.
   and can't be checked.
 - Nothing starts checked.
 - The footer has "Select All", "Cancel", and "Add N Servers".
-- With no results, the sheet shows "No MCP servers found"
+- With no results, the sheet shows "No MCP Servers Found"
   and lists `checkedLocations`.
 - `issues` appear in a collapsible "Issues" section
   and never block other results.
@@ -339,3 +342,7 @@ and a minimal parser for the `[mcp_servers.*]` tables only.
 - Filling in `${VAR}` from the user's shell environment
 - Running `headersHelper` scripts
 - Import on iOS and visionOS
+- Working directories: stdio servers run in Companion's working directory,
+  not the project folder, so relative paths in project or local servers may fail
+- Secrets in non-bearer headers and in `env` are stored in plain text in `servers.json`,
+  like any manually added server

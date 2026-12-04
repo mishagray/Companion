@@ -105,6 +105,11 @@ Record the macOS and Xcode versions with the results.
   Deny it, and confirm that the scan still finishes and the folder appears under "Issues".
 - [ ] Confirm that a server whose config uses an undefined `${VAR}`
   shows a "Needs variable" badge.
+- [ ] Confirm that a server from a project `.mcp.json` that Claude Code hasn't approved
+  shows a "Not approved in Claude Code" badge, and that it can still be checked.
+- [ ] Import a stdio server whose argument contains a space,
+  such as `--header "Authorization: Bearer x"`.
+  Confirm that it connects.
 - [ ] Check two servers and click "Add 2 Servers".
   Confirm that both appear in the sidebar and connect.
 - [ ] Click the toolbar Import button again.
