@@ -11,5 +11,5 @@ protocol MCPConfigSource: Sendable {
 
 enum MCPConfigSources {
     /// Every source the Import sheet scans, in display order.
-    static let all: [any MCPConfigSource] = []
+    static let all: [any MCPConfigSource] = [ClaudeCodeSource()]
 }
