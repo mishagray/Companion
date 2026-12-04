@@ -643,4 +643,66 @@ struct ServerStoreTests {
             serverID: serverID, name: "echo", arguments: [:])
         #expect(result.structuredContent == .object(["answer": .int(42)]))
     }
+
+    // MARK: - Import
+
+    @Test func importServersAddsEachServerAndConnects() async throws {
+        let connection = FakeServerConnection()
+        let store = makeStore(connection: connection)
+        store.importServers([makeDiscoveredServer("alpha"), makeDiscoveredServer("beta")])
+
+        #expect(store.servers.map(\.name) == ["alpha", "beta"])
+        #expect(store.selection?.serverId == store.servers.last?.id)
+        try await eventuallyAsync("both servers connect") {
+            await connection.connectCalls.count == 2
+        }
+    }
+
+    @Test func importServersSuffixesTakenNames() {
+        let saved = ConfigFile(servers: [
+            Server(name: "memory", configuration: .init(stdio: "old"))
+        ])
+        let store = makeStore(configStore: InMemoryConfigStore(stored: saved))
+        store.importServers([
+            makeDiscoveredServer("memory", client: .claudeDesktop, command: "a"),
+            makeDiscoveredServer("memory", client: .claudeDesktop, command: "b"),
+            makeDiscoveredServer("memory", client: .claudeDesktop, command: "c"),
+        ])
+        #expect(
+            store.servers.map(\.name) == [
+                "memory", "memory (Claude Desktop)", "memory (Claude Desktop) 2",
+                "memory (Claude Desktop) 3",
+            ])
+    }
+
+    @Test func importServersStoresBearerTokenInKeychain() {
+        let secrets = InMemoryServerSecrets()
+        let store = makeStore(secrets: secrets)
+        let server = DiscoveredServer(
+            name: "remote", client: .claudeCode, origins: [.user],
+            configuration: .init(http: "https://example.com/mcp"),
+            bearerToken: "abc123", warnings: [])
+        store.importServers([server])
+        #expect(secrets.values[KeychainStore.bearerTokenAccount(serverName: "remote")] == "abc123")
+    }
+
+    @Test func importServersSkipsConfigurationsAlreadyAdded() {
+        let store = makeStore()
+        store.addServer(name: "existing", configuration: .init(stdio: "memory"))
+        store.importServers([
+            makeDiscoveredServer("memory", command: "memory"),
+            makeDiscoveredServer("new", command: "new"),
+            makeDiscoveredServer("new-again", client: .claudeDesktop, command: "new"),
+        ])
+        #expect(store.servers.map(\.name) == ["existing", "new"])
+    }
+
+    @Test func isAlreadyAddedMatchesConfigurationNotName() {
+        let store = makeStore()
+        // `init(stdio:)` stores `args: []`; an import has `args: nil`.
+        store.addServer(name: "Saved", configuration: .init(stdio: "npx"))
+        #expect(store.isAlreadyAdded(.stdio(.init(command: "npx"))))
+        #expect(!store.isAlreadyAdded(.stdio(.init(command: "uvx"))))
+        #expect(!store.isAlreadyAdded(.init(http: "https://example.com/mcp")))
+    }
 }
