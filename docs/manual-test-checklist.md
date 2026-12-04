@@ -94,6 +94,27 @@ Record the macOS and Xcode versions with the results.
   Call `toggle-subscriber-updates`.
   Confirm that the resource shows an update notice.
 
+## Import
+
+- [ ] On the welcome screen (no saved servers),
+  click "Import from AI Clients...".
+  Confirm that the sheet scans and lists servers from Claude Code and Claude Desktop,
+  grouped by client and origin (User, Local, Project, Plugin).
+- [ ] If a project lives under `~/Documents`, `~/Desktop`, or `~/Downloads`,
+  confirm that macOS asks for folder access.
+  Deny it, and confirm that the scan still finishes and the folder appears under "Issues".
+- [ ] Confirm that a server whose config uses an undefined `${VAR}`
+  shows a "Needs variable" badge.
+- [ ] Check two servers and click "Add 2 Servers".
+  Confirm that both appear in the sidebar and connect.
+- [ ] Click the toolbar Import button again.
+  Confirm that the servers you added show "Already added" and can't be checked.
+- [ ] Add a server named like one you're importing, then import it.
+  Confirm that the imported copy gets a name such as "memory (Claude Desktop)".
+- [ ] Import an HTTP server whose config has an `Authorization: Bearer` header.
+  Open Edit Server and confirm that the token is in the bearer token field,
+  not in the headers.
+
 ## Other platforms
 
 - [ ] Build for iOS Simulator and visionOS Simulator.

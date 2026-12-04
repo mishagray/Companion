@@ -13,7 +13,8 @@ struct ContentView: View {
             if store.servers.isEmpty {
                 WelcomeView(
                     onAddServer: { store.presentAddServer() },
-                    onAddExampleServer: { store.addExampleServer() }
+                    onAddExampleServer: { store.addExampleServer() },
+                    onImportServers: { store.presentImportServers() }
                 )
             } else {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -70,6 +71,18 @@ struct ContentView: View {
                     },
                     onCancel: { store.sheet = nil }
                 )
+            case .importServers:
+                #if os(macOS)
+                    ImportServersSheet(
+                        onImport: { servers in
+                            store.importServers(servers)
+                            store.sheet = nil
+                        },
+                        onCancel: { store.sheet = nil }
+                    )
+                #else
+                    EmptyView()
+                #endif
             }
         }
         #if os(macOS)

@@ -1,0 +1,177 @@
+#if os(macOS)
+    import SwiftUI
+
+    /// Lists MCP servers found in other AI clients' configs
+    /// and adds the ones the user checks.
+    struct ImportServersSheet: View {
+        let onImport: ([DiscoveredServer]) -> Void
+        let onCancel: () -> Void
+
+        @Environment(ServerStore.self) private var store
+        @State private var model = ImportServersModel()
+        @State private var showsIssues = false
+
+        var body: some View {
+            VStack(spacing: 0) {
+                ServerFormHeader(
+                    icon: "mcp.fill",
+                    title: "Import Servers",
+                    subtitle: "Add MCP servers that are already set up in AI clients on this Mac"
+                )
+
+                Divider()
+
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider()
+
+                ServerFormButtons(
+                    cancelAction: onCancel,
+                    saveAction: { onImport(model.selectedServers) },
+                    saveTitle: addTitle,
+                    isValid: !model.selectedIDs.isEmpty
+                )
+            }
+            .frame(width: 600, height: 560)
+            .background(.background)
+            .task {
+                await model.scan(isAlreadyAdded: { store.isAlreadyAdded($0) })
+            }
+        }
+
+        private var addTitle: String {
+            let count = model.selectedIDs.count
+            return count == 1 ? "Add 1 Server" : "Add \(count) Servers"
+        }
+
+        @ViewBuilder
+        private var content: some View {
+            if !model.hasScanned || model.isScanning {
+                ProgressView("Scanning for MCP servers…")
+            } else {
+                VStack(spacing: 0) {
+                    if !model.groups.isEmpty {
+                        HStack {
+                            Text(summary)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Select All") { model.selectAll() }
+                                .disabled(model.selectableRows.isEmpty)
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                    }
+
+                    List {
+                        if model.groups.isEmpty {
+                            Section {
+                                ContentUnavailableView(
+                                    "No MCP Servers Found",
+                                    systemImage: "magnifyingglass",
+                                    description: Text("Companion looked in these locations.")
+                                )
+                            }
+                            Section("Checked Locations") {
+                                ForEach(model.checkedLocations, id: \.self) { location in
+                                    Text(location)
+                                        .font(.callout.monospaced())
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+
+                        ForEach(model.groups) { group in
+                            Section(group.title) {
+                                ForEach(group.rows) { row in
+                                    ImportServerRow(
+                                        row: row,
+                                        isSelected: model.selectedIDs.contains(row.id),
+                                        toggle: { model.toggle(row) }
+                                    )
+                                }
+                            }
+                        }
+
+                        if !model.issues.isEmpty {
+                            Section {
+                                DisclosureGroup(
+                                    "Issues (\(model.issues.count))", isExpanded: $showsIssues
+                                ) {
+                                    ForEach(model.issues, id: \.self) { issue in
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(issue.location)
+                                                .font(.caption.monospaced())
+                                            Text(issue.message)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private var summary: String {
+            let count = model.rows.count
+            return count == 1 ? "Found 1 server" : "Found \(count) servers"
+        }
+    }
+
+    private struct ImportServerRow: View {
+        let row: ImportServersModel.Row
+        let isSelected: Bool
+        let toggle: () -> Void
+
+        var body: some View {
+            Toggle(
+                isOn: Binding(
+                    get: { isSelected || row.isAlreadyAdded },
+                    set: { _ in toggle() }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(row.server.name)
+                            .font(.headline)
+                        if row.isAlreadyAdded {
+                            badge("Already added", color: .secondary)
+                        }
+                        ForEach(row.server.warnings, id: \.self) { warning in
+                            badge(warning.message(client: row.server.client), color: .orange)
+                        }
+                    }
+                    Text(row.server.configuration.displayValue)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if row.server.origins.count > 1 {
+                        Text(
+                            "Also in: "
+                                + row.server.origins.dropFirst().map(\.displayName)
+                                .joined(separator: ", ")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(row.isAlreadyAdded)
+        }
+
+        private func badge(_ text: String, color: Color) -> some View {
+            Text(text)
+                .font(.caption)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(color.opacity(0.15), in: Capsule())
+                .foregroundStyle(color)
+        }
+    }
+#endif

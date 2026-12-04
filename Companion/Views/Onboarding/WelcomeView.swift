@@ -3,6 +3,8 @@ import SwiftUI
 struct WelcomeView: View {
     let onAddServer: () -> Void
     let onAddExampleServer: () -> Void
+    /// Shown on macOS only.
+    var onImportServers: (() -> Void)? = nil
     
     var body: some View {
         VStack(spacing: 32) {
@@ -37,6 +39,17 @@ struct WelcomeView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
+
+                #if os(macOS)
+                    if let onImportServers {
+                        Button(action: onImportServers) {
+                            Label("Import from AI Clients...", systemImage: "square.and.arrow.down")
+                                .font(.headline)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                #endif
             }
             
             // Callout
