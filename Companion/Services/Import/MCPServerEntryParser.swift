@@ -92,13 +92,14 @@ enum MCPServerEntryParser {
             guard let command, !command.isEmpty else {
                 return issue("stdio server has no command")
             }
+            // Companion runs stdio servers through `/bin/sh -c`, so command and args are quoted.
             let args = object["args"]?.arrayValue?
                 .compactMap(\.scalarText)
                 .map(expander.expand)
             configuration = .stdio(
                 .init(
-                    command: command,
-                    args: args?.isEmpty == false ? args : nil,
+                    command: ShellQuoting.quote(command),
+                    args: args?.isEmpty == false ? args?.map(ShellQuoting.quote) : nil,
                     env: stringMap(object["env"], expander: expander)
                 ))
 

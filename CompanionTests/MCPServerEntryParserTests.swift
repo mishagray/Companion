@@ -104,7 +104,9 @@ struct MCPServerEntryParserTests {
             #"{"command": "${TOOL}", "args": ["${TOOL}"], "env": {"API_KEY": "${API_KEY}"}}"#)
         #expect(
             server.configuration
-                == .stdio(.init(command: "${TOOL}", args: ["${TOOL}"], env: ["API_KEY": "${API_KEY}"])))
+                == .stdio(
+                    .init(
+                        command: "'${TOOL}'", args: ["'${TOOL}'"], env: ["API_KEY": "${API_KEY}"])))
         #expect(
             Set(server.warnings)
                 == [.unresolvedVariable(name: "TOOL"), .unresolvedVariable(name: "API_KEY")])
@@ -113,8 +115,31 @@ struct MCPServerEntryParserTests {
 
     @Test func unterminatedReferenceIsKeptWithoutWarning() throws {
         let server = try server(#"{"command": "echo", "args": ["${OPEN"]}"#)
-        #expect(server.configuration == .stdio(.init(command: "echo", args: ["${OPEN"])))
+        #expect(server.configuration == .stdio(.init(command: "echo", args: ["'${OPEN'"])))
         #expect(server.warnings.isEmpty)
+    }
+
+    // MARK: - Shell quoting
+
+    @Test func argsWithSpacesAreShellQuoted() throws {
+        let server = try server(
+            #"{"command": "npx", "args": ["mcp-remote", "--header", "Authorization: Bearer x"]}"#)
+        #expect(
+            server.configuration
+                == .stdio(
+                    .init(
+                        command: "npx",
+                        args: ["mcp-remote", "--header", "'Authorization: Bearer x'"])))
+    }
+
+    @Test func commandWithSpacesIsShellQuoted() throws {
+        let server = try server(#"{"command": "/Applications/My Tool/bin/run"}"#)
+        #expect(server.configuration == .stdio(.init(command: "'/Applications/My Tool/bin/run'")))
+    }
+
+    @Test func envValuesAreNotShellQuoted() throws {
+        let server = try server(#"{"command": "run", "env": {"GREETING": "hello world"}}"#)
+        #expect(server.configuration == .stdio(.init(command: "run", env: ["GREETING": "hello world"])))
     }
 
     // MARK: - Credentials
