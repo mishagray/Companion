@@ -88,9 +88,16 @@ struct DiscoveredServer: Identifiable, Hashable, Sendable {
     var warnings: [ImportWarning]
 
     /// Equal for servers that `ImportServersModel.merge` combines.
+    /// The configuration is encoded with sorted keys so that equal `env` and
+    /// header dictionaries give the same identifier whatever their iteration order.
     /// Hashed so tokens don't appear in the identifier.
     var id: String {
-        "\(client.rawValue)|\(name)|\(configuration)|\(bearerToken ?? "")".sha256Hash
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let canonical =
+            (try? encoder.encode(configuration)).flatMap { String(data: $0, encoding: .utf8) }
+            ?? "\(configuration)"
+        return "\(client.rawValue)|\(name)|\(canonical)|\(bearerToken ?? "")".sha256Hash
     }
 }
 
