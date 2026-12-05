@@ -24,7 +24,8 @@ The rules follow Claude Code's documentation, https://code.claude.com/docs/en/mc
 - On a `401` or `403`, the helper runs again and the request is retried once.
 - Dynamic headers override static `headers` with the same name. Companion compares names case-insensitively.
 - `CLAUDE_CODE_MCP_SERVER_NAME` and `CLAUDE_CODE_MCP_SERVER_URL` are set in the helper's environment.
-- When a server has a helper, OAuth isn't used. Claude Code skips OAuth when the helper supplies credentials.
+- When a server has a helper, Companion doesn't use OAuth. Claude Code is narrower: it skips OAuth only when the helper's output includes `Authorization`. Companion disables OAuth whenever a helper is set, as a simplification.
+- A `401` or `403` within 5 seconds of the last successful helper run doesn't run the helper again. The credential was just produced and rejected, and an interactive helper would prompt again for nothing. A token that expires mid-session is rejected later and still gets one refresh.
 
 A helper runs whenever the command is set. There is no separate on/off switch. Clearing the field turns it off.
 
@@ -58,13 +59,14 @@ Sidecar settings are keyed by server name. The existing rename and remove code m
   - `environment` is the sidecar environment, plus `CLAUDE_CODE_MCP_SERVER_NAME` and `CLAUDE_CODE_MCP_SERVER_URL`.
   - `removesCredentialVariables` is the sidecar flag, or false.
 - **`HeadersHelperSession`.** A `final class` marked `@unchecked Sendable`, with its state behind a lock. A new instance is created for each connection attempt and is never shared.
-  - `init(helper: HeadersHelper, runner: any HeadersHelperRunning)`.
-  - `func refresh() async throws`: runs the helper and replaces the cached headers. If it fails, it throws and leaves the previous cache in place.
+  - `init(helper: HeadersHelper, runner: any HeadersHelperRunning, now:)`. The clock is injectable for tests.
+  - `func refresh() async throws`: runs the helper and replaces the cached headers. If it fails, it throws and leaves the previous cache in place. Concurrent calls share one run: a call made while the helper is running waits for it and gets its result. If any waiting caller is cancelled, the shared run is cancelled.
+  - `var refreshedRecently: Bool`: true when the last successful run finished within `freshnessWindow` (5 seconds).
   - `var cachedHeaders: [String: String]? { get }`: synchronous, and nil before the first successful run.
 - **`HeadersHelperAuthorizer: HTTPClientAuthorizer`**, wrapping a session:
   - `prepareAuthorization(for:session:)` runs `refresh()` only when `cachedHeaders` is nil. The SDK calls this before every POST and ignores its errors, so it must be cheap once the cache is filled.
   - `authorizationHeader(for:)` returns nil. Headers are applied in the request modifier; see below.
-  - `handleChallenge(statusCode:…)` runs `refresh()` and returns true for `401` or `403`. For any other status it returns false. If refresh throws, the SDK reports "Authorization flow failed: <message>".
+  - `handleChallenge(statusCode:…)` for `401` or `403`: returns false without running the helper if `refreshedRecently`, otherwise runs `refresh()` and returns true. For any other status it returns false. If refresh throws, the SDK reports "Authorization flow failed: <message>".
   - `maxAuthorizationAttempts` is `2`. The SDK retries while `attempts < max`, so this gives one retry.
   - `validateEndpointSecurity(for:)` does nothing.
 - **`HeaderMerge`.** A pure function that the request modifier calls:
@@ -72,6 +74,8 @@ Sidecar settings are keyed by server name. The existing rename and remove code m
   - It starts with the static headers.
   - It then applies each helper header, removing any existing header whose name matches case-insensitively.
   - It then adds `Authorization: Bearer <token>` only if no `Authorization` header is left, compared case-insensitively.
+
+- **`HTTPRequestDecoration`.** Holds the connection's two decisions so tests can reach them: `authorizer(helperSession:oauth:)` picks the helper's authorizer over OAuth (without calling the OAuth closure), and `modify(_:staticHeaders:helperSession:bearerToken:)` is the request modifier. `ServerConnection` calls both.
 
 ### Connection (`Companion/Services/ServerConnection.swift`, HTTP case)
 
@@ -106,6 +110,9 @@ In the HTTP section, below Headers:
 | The helper fails during connect (non-zero exit, timeout, invalid output, launch failure) | The server's status is `error` with "headersHelper failed: <message>" |
 | The helper fails during a refresh after a `401` | The request fails with the SDK's "Authorization flow failed: <message>" |
 | A `401` still arrives after the refresh | The request fails with the SDK's authentication error, and nothing is retried again |
+| A `401` or `403` within 5 seconds of the last refresh | The request fails with the SDK's authentication error right away, without running the helper again |
+| The "Run in" folder doesn't exist | The server's status is `error` with "headersHelper failed: folder not found: <path>". The helper isn't run |
+| A `401` on the GET event stream (SDK limitation) | It doesn't trigger a refresh. The SDK retries the stream with backoff, and the next POST that gets a `401` refreshes the helper |
 | A server with a helper on iOS or visionOS | `headersHelperFailed("headersHelper can only run on macOS")` |
 | The connection is cancelled or disconnected while the helper runs | The runner kills the helper's process group, as it already does |
 
@@ -149,6 +156,10 @@ All tests use Swift Testing.
 - **Caching helper output between connections.** Claude Code doesn't do this either.
 - **Editing the helper environment or the credential-stripping flag in the UI.** Only import sets these.
 - **Running helpers on iOS and visionOS.**
+
+## Follow-up: OAuth plus a helper that adds gateway headers
+
+Companion disables OAuth whenever a helper is set. Claude Code only skips OAuth when the helper's output includes `Authorization`. Supporting OAuth together with a helper that only adds gateway headers is left for later.
 
 ## Follow-up: simplify import (third branch)
 

@@ -104,6 +104,13 @@ Record the macOS and Xcode versions with the results.
 - [ ] In Add Server, enter a headers helper and confirm that the OAuth toggle is disabled
   with "OAuth isn't used when a headers helper is set."
   Use Test Connection and confirm that it runs the helper.
+- [ ] Set Run in to a folder and confirm the helper runs there, for example with a helper
+  that prints `pwd`. A missing folder shows "folder not found".
+- [ ] In the iOS Simulator, with a `servers.json` that has a server with `headersHelper`,
+  open Edit Server and save without changes.
+  Confirm `headersHelper` is still in the simulator's `servers.json`.
+- [ ] With a helper whose credential the server rejects,
+  confirm the helper runs only once before the error.
 
 ## Import
 
