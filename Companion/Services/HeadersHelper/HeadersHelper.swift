@@ -16,7 +16,8 @@ struct HeadersHelper: Hashable, Sendable {
 extension HeadersHelper {
     /// The helper for a saved or draft server, or nil when it has none.
     ///
-    /// The working directory defaults to `homeDirectory`; a leading `~` is expanded.
+    /// The working directory defaults to `homeDirectory`. A leading `~` is expanded to it
+    /// and a relative path is resolved against it, not the app's current directory.
     /// The environment is the sidecar's variables plus
     /// `CLAUDE_CODE_MCP_SERVER_NAME` and `CLAUDE_CODE_MCP_SERVER_URL`,
     /// which always describe this server.
@@ -31,12 +32,22 @@ extension HeadersHelper {
         environment["CLAUDE_CODE_MCP_SERVER_URL"] = server.configuration.url ?? ""
         let directory = sidecar.headersHelperWorkingDirectory?
             .trimmingCharacters(in: .whitespacesAndNewlines).nonempty
-            .map { ($0 as NSString).expandingTildeInPath }
+            .map { Self.resolve($0, homeDirectory: homeDirectory) }
         self.init(
             command: command,
             workingDirectory: directory ?? homeDirectory,
             environment: environment,
             removesCredentialVariables: sidecar.headersHelperRemovesCredentialVariables ?? false
         )
+    }
+
+    private static func resolve(_ path: String, homeDirectory: String) -> String {
+        if path == "~" { return homeDirectory }
+        if path.hasPrefix("~/") {
+            return (homeDirectory as NSString).appendingPathComponent(String(path.dropFirst(2)))
+        }
+        let expanded = (path as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return expanded }
+        return (homeDirectory as NSString).appendingPathComponent(expanded)
     }
 }

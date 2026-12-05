@@ -10,6 +10,7 @@ final class HeadersHelperSession: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private var headers: [String: String]?
     private var lastRefreshFinished: Date?
+    private var inFlight: Task<[String: String], any Error>?
 
     /// How long after a successful refresh a 401 or 403 is treated as final.
     ///
@@ -44,11 +45,39 @@ final class HeadersHelperSession: @unchecked Sendable {
 
     /// Runs the helper and replaces the cached headers.
     /// On failure, throws and keeps the previous headers.
+    ///
+    /// Only one run is active at a time: a call made while the helper is running
+    /// waits for that run and gets its result.
+    ///
+    /// Cancellation: when any waiting caller is cancelled, the shared run is cancelled
+    /// and every waiter sees the failure. This is simpler than counting waiters, and
+    /// callers here are the SDK's requests for one connection, which are cancelled together.
     func refresh() async throws {
-        let fresh = try await runner.run(helper)
-        lock.withLock {
-            headers = fresh
-            lastRefreshFinished = now()
+        let task: Task<[String: String], any Error> = lock.withLock {
+            if let inFlight { return inFlight }
+            let runner = runner
+            let helper = helper
+            let task = Task { try await runner.run(helper) }
+            inFlight = task
+            return task
+        }
+        do {
+            let fresh = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            lock.withLock {
+                guard inFlight == task else { return }
+                headers = fresh
+                lastRefreshFinished = now()
+                inFlight = nil
+            }
+        } catch {
+            lock.withLock {
+                if inFlight == task { inFlight = nil }
+            }
+            throw error
         }
     }
 
@@ -60,11 +89,16 @@ final class HeadersHelperSession: @unchecked Sendable {
         for server: Server,
         sidecar: ServerSidecarSettings,
         runner: any HeadersHelperRunning,
-        homeDirectory: String
+        homeDirectory: String,
+        directoryExists: (String) -> Bool = HeadersHelperSession.directoryExistsOnDisk
     ) async throws -> HeadersHelperSession? {
         guard let helper = HeadersHelper(
             server: server, sidecar: sidecar, homeDirectory: homeDirectory)
         else { return nil }
+        guard directoryExists(helper.workingDirectory) else {
+            throw ServerConnectionError.headersHelperFailed(
+                "folder not found: \(helper.workingDirectory)")
+        }
         let session = HeadersHelperSession(helper: helper, runner: runner)
         do {
             try await session.refresh()
@@ -74,5 +108,11 @@ final class HeadersHelperSession: @unchecked Sendable {
             throw ServerConnectionError.headersHelperFailed(error.localizedDescription)
         }
         return session
+    }
+
+    static func directoryExistsOnDisk(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            && isDirectory.boolValue
     }
 }

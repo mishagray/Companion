@@ -560,27 +560,20 @@ actor MCPServerConnections: ServerConnecting {
                 runner: headersHelperRunner,
                 homeDirectory: URL.homeDirectory.path(percentEncoded: false)
             )
-            let authorizer: (any HTTPClientAuthorizer)? =
-                helperSession.map { HeadersHelperAuthorizer(helperSession: $0) }
-                ?? oauthAuthorizer(settings: settings, tokenStorage: tokenStorage)
+            let authorizer = HTTPRequestDecoration.authorizer(
+                helperSession: helperSession,
+                oauth: { oauthAuthorizer(settings: settings, tokenStorage: tokenStorage) })
 
             transport = HTTPClientTransport(
                 endpoint: url,
                 configuration: config,
                 authorizer: authorizer,
                 requestModifier: { request in
-                    var modified = request
-                    let bearerToken =
-                        modified.value(forHTTPHeaderField: "Authorization") == nil
-                        ? settings.bearerToken : nil
-                    let merged = HeaderMerge.requestHeaders(
+                    HTTPRequestDecoration.modify(
+                        request,
                         staticHeaders: headers,
-                        helper: helperSession?.cachedHeaders,
-                        bearerToken: bearerToken)
-                    for (field, value) in merged {
-                        modified.setValue(value, forHTTPHeaderField: field)
-                    }
-                    return modified
+                        helperSession: helperSession,
+                        bearerToken: settings.bearerToken)
                 }
             )
             connection = LiveConnection(client: client, transport: transport)
