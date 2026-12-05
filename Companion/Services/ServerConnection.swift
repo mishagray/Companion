@@ -695,6 +695,7 @@ enum ServerConnectionError: Swift.Error, LocalizedError {
     case promptNotFound(String)
     case stdioNotSupported
     case invalidURL(String)
+    case headersHelperFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -708,6 +709,8 @@ enum ServerConnectionError: Swift.Error, LocalizedError {
             return "STDIO transport is not supported on this platform"
         case .invalidURL(let urlString):
             return "Invalid URL: \(urlString)"
+        case .headersHelperFailed(let message):
+            return "headersHelper failed: \(message)"
         }
     }
 }

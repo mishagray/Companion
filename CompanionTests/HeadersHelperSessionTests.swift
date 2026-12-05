@@ -1,0 +1,179 @@
+import Foundation
+import Testing
+
+@testable import Companion
+
+private final class FakeRunner: HeadersHelperRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var results: [Result<[String: String], any Error>]
+    private var count = 0
+
+    init(_ results: [Result<[String: String], any Error>]) {
+        self.results = results
+    }
+
+    var runCount: Int { lock.withLock { count } }
+
+    func run(_ helper: HeadersHelper) async throws -> [String: String] {
+        let next: Result<[String: String], any Error> = lock.withLock {
+            count += 1
+            return results.isEmpty ? .success([:]) : results.removeFirst()
+        }
+        return try next.get()
+    }
+}
+
+private func server(helper: String?, name: String = "S") -> Server {
+    var config = Server.Configuration(http: "https://e.com/mcp")
+    if case .streamableHTTP(var http) = config {
+        http.headersHelper = helper
+        config = .streamableHTTP(http)
+    }
+    return Server(name: name, configuration: config)
+}
+
+private let home = "/Users/tester"
+private let endpoint = URL(string: "https://e.com")!
+
+struct HeadersHelperSessionTests {
+    @Test func factoryReturnsNilWithoutUsableCommand() {
+        #expect(
+            HeadersHelper(server: server(helper: nil), sidecar: .init(), homeDirectory: home)
+                == nil)
+        #expect(
+            HeadersHelper(server: server(helper: "   "), sidecar: .init(), homeDirectory: home)
+                == nil)
+        let stdio = Server(name: "S", configuration: .init(stdio: "cmd"))
+        #expect(HeadersHelper(server: stdio, sidecar: .init(), homeDirectory: home) == nil)
+    }
+
+    @Test func factoryDefaults() throws {
+        let helper = try #require(
+            HeadersHelper(
+                server: server(helper: "get-headers"), sidecar: .init(), homeDirectory: home))
+        #expect(helper.command == "get-headers")
+        #expect(helper.workingDirectory == home)
+        #expect(
+            helper.environment == [
+                "CLAUDE_CODE_MCP_SERVER_NAME": "S",
+                "CLAUDE_CODE_MCP_SERVER_URL": "https://e.com/mcp",
+            ])
+        #expect(helper.removesCredentialVariables == false)
+    }
+
+    @Test func factoryUsesSidecar() throws {
+        var sidecar = ServerSidecarSettings()
+        sidecar.headersHelperWorkingDirectory = "/work"
+        sidecar.headersHelperEnvironment = [
+            "CLAUDE_PLUGIN_ROOT": "/p", "CLAUDE_CODE_MCP_SERVER_NAME": "stale",
+        ]
+        sidecar.headersHelperRemovesCredentialVariables = true
+        let helper = try #require(
+            HeadersHelper(server: server(helper: "h"), sidecar: sidecar, homeDirectory: home))
+        #expect(helper.workingDirectory == "/work")
+        #expect(helper.environment["CLAUDE_PLUGIN_ROOT"] == "/p")
+        #expect(helper.environment["CLAUDE_CODE_MCP_SERVER_NAME"] == "S")
+        #expect(helper.removesCredentialVariables)
+    }
+
+    private func makeSession(_ runner: FakeRunner) throws -> HeadersHelperSession {
+        let helper = try #require(
+            HeadersHelper(server: server(helper: "h"), sidecar: .init(), homeDirectory: home))
+        return HeadersHelperSession(helper: helper, runner: runner)
+    }
+
+    @Test func refreshCaches() async throws {
+        let session = try makeSession(FakeRunner([.success(["A": "1"])]))
+        #expect(session.cachedHeaders == nil)
+        try await session.refresh()
+        #expect(session.cachedHeaders == ["A": "1"])
+    }
+
+    @Test func failedRefreshKeepsOldCache() async throws {
+        let session = try makeSession(
+            FakeRunner([.success(["A": "1"]), .failure(HeadersHelperError.timedOut(seconds: 10))]))
+        try await session.refresh()
+        await #expect(throws: (any Error).self) { try await session.refresh() }
+        #expect(session.cachedHeaders == ["A": "1"])
+    }
+
+    @Test func prepareRunsOnlyWhenCacheEmpty() async throws {
+        let runner = FakeRunner([.success(["A": "1"])])
+        let authorizer = HeadersHelperAuthorizer(helperSession: try makeSession(runner))
+        let urlSession = URLSession(configuration: .ephemeral)
+        try await authorizer.prepareAuthorization(for: endpoint, session: urlSession)
+        try await authorizer.prepareAuthorization(for: endpoint, session: urlSession)
+        #expect(runner.runCount == 1)
+    }
+
+    @Test func challengeHandling() async throws {
+        let runner = FakeRunner([.success(["A": "1"]), .success(["A": "2"])])
+        let authorizer = HeadersHelperAuthorizer(helperSession: try makeSession(runner))
+        let urlSession = URLSession(configuration: .ephemeral)
+        for code in [401, 403] {
+            let handled = try await authorizer.handleChallenge(
+                statusCode: code, headers: [:], endpoint: endpoint, operationKey: nil,
+                session: urlSession)
+            #expect(handled)
+        }
+        #expect(runner.runCount == 2)
+        let ignored = try await authorizer.handleChallenge(
+            statusCode: 500, headers: [:], endpoint: endpoint, operationKey: nil,
+            session: urlSession)
+        #expect(!ignored)
+        #expect(runner.runCount == 2)
+    }
+
+    @Test func failingRefreshOnChallengeThrows() async throws {
+        let runner = FakeRunner([.failure(HeadersHelperError.invalidOutput("x"))])
+        let authorizer = HeadersHelperAuthorizer(helperSession: try makeSession(runner))
+        await #expect(throws: (any Error).self) {
+            _ = try await authorizer.handleChallenge(
+                statusCode: 401, headers: [:], endpoint: endpoint, operationKey: nil,
+                session: URLSession(configuration: .ephemeral))
+        }
+    }
+
+    @Test func authorizerConstants() throws {
+        let authorizer = HeadersHelperAuthorizer(helperSession: try makeSession(FakeRunner([])))
+        #expect(authorizer.maxAuthorizationAttempts == 2)
+        #expect(authorizer.authorizationHeader(for: endpoint) == nil)
+    }
+
+    @Test func connectedReturnsNilWithoutHelper() async throws {
+        let runner = FakeRunner([])
+        let session = try await HeadersHelperSession.connected(
+            for: server(helper: nil), sidecar: .init(), runner: runner, homeDirectory: home)
+        #expect(session == nil)
+        #expect(runner.runCount == 0)
+    }
+
+    @Test func connectedRunsHelper() async throws {
+        let runner = FakeRunner([.success(["A": "1"])])
+        let session = try await HeadersHelperSession.connected(
+            for: server(helper: "h"), sidecar: .init(), runner: runner, homeDirectory: home)
+        #expect(session?.cachedHeaders == ["A": "1"])
+    }
+
+    @Test func connectedWrapsFailure() async {
+        let runner = FakeRunner([.failure(HeadersHelperError.failed(status: 1, message: "nope"))])
+        do {
+            _ = try await HeadersHelperSession.connected(
+                for: server(helper: "h"), sidecar: .init(), runner: runner, homeDirectory: home)
+            Issue.record("Expected a throw")
+        } catch let error as ServerConnectionError {
+            #expect(error.localizedDescription.contains("headersHelper failed"))
+            #expect(error.localizedDescription.contains("nope"))
+        } catch {
+            Issue.record("Unexpected error \(error)")
+        }
+    }
+
+    @Test func connectedRethrowsCancellation() async {
+        let runner = FakeRunner([.failure(CancellationError())])
+        await #expect(throws: CancellationError.self) {
+            _ = try await HeadersHelperSession.connected(
+                for: server(helper: "h"), sidecar: .init(), runner: runner, homeDirectory: home)
+        }
+    }
+}

@@ -1,10 +1,3 @@
-// TODO: Support `headersHelper` natively instead of only at import.
-// Store the command in the server configuration, run it on every connect, and
-// re-run it after a 401 or 403 through an `HTTPClientAuthorizer`: the MCP SDK calls
-// `prepareAuthorization` before the first request and `handleChallenge` on an
-// authorization failure. Until then, import runs the helper once and saves its
-// output, so short-lived tokens it returns eventually expire.
-
 import Foundation
 
 /// Runs a server's `headersHelper` and returns the headers it prints.

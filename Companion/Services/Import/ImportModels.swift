@@ -91,19 +91,6 @@ struct ImportIssue: Error, Hashable, Sendable {
     var message: String
 }
 
-/// A shell command that prints extra HTTP headers as JSON.
-struct HeadersHelper: Hashable, Sendable {
-    /// The shell command, with `${…}` placeholders already filled in.
-    var command: String
-    /// The directory the client runs the command in.
-    var workingDirectory: String
-    /// Variables added on top of the inherited environment.
-    var environment: [String: String]
-    /// Whether to drop inherited variables that look like credentials.
-    /// Claude Code does this for project `.mcp.json` and plugin helpers.
-    var removesCredentialVariables: Bool
-}
-
 /// A server found in another client's configuration.
 struct DiscoveredServer: Identifiable, Hashable, Sendable {
     var name: String
