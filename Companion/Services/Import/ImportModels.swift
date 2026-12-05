@@ -66,6 +66,9 @@ enum ImportWarning: Hashable, Sendable {
     /// The server has a `headersHelper`, but the client wouldn't run it
     /// because the folder isn't trusted.
     case headersHelperNotTrusted
+    /// The server has a `headersHelper`, but the client never connects the
+    /// server, so it never runs the helper.
+    case headersHelperNotApproved
 
     func message(client: ImportClient) -> String {
         switch self {
@@ -75,6 +78,8 @@ enum ImportWarning: Hashable, Sendable {
         case .notApprovedInClient: "Not approved in \(client.displayName)"
         case .runsHeadersHelper: "Runs headersHelper when added"
         case .headersHelperNotTrusted: "headersHelper skipped: folder not trusted"
+        case .headersHelperNotApproved:
+            "headersHelper skipped: not approved in \(client.displayName)"
         }
     }
 }

@@ -98,6 +98,7 @@ final class ImportServersModel {
         var servers: [DiscoveredServer] = []
         var failures: [HelperFailure] = []
         for server in selectedServers {
+            if Task.isCancelled { break }
             guard let helper = server.headersHelper else {
                 servers.append(server)
                 continue
@@ -148,6 +149,15 @@ final class ImportServersModel {
             }
         }
         for index in merged.indices {
+            // Warnings were unioned, so make the helper ones match the server we kept.
+            let hasHelper = merged[index].headersHelper != nil
+            merged[index].warnings.removeAll {
+                switch $0 {
+                case .runsHeadersHelper: !hasHelper
+                case .headersHelperNotTrusted, .headersHelperNotApproved: hasHelper
+                default: false
+                }
+            }
             merged[index].origins.sort {
                 ($0.sortRank, $0.displayName) < ($1.sortRank, $1.displayName)
             }

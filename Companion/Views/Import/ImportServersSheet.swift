@@ -202,6 +202,14 @@
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(row.server.configuration.displayValue)
+                    if let helper = row.server.headersHelper {
+                        Text("headersHelper: \(helper.command)")
+                            .font(.callout.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(helper.command)
+                    }
                     if row.server.origins.count > 1 {
                         Text(
                             "Also in: "

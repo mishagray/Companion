@@ -60,6 +60,7 @@ struct ShellHeadersHelperRunner: HeadersHelperRunning {
 
     func run(_ helper: HeadersHelper) async throws -> [String: String] {
         #if os(macOS)
+            try Task.checkCancellation()
             let environment = Self.environment(
                 for: helper, base: baseEnvironment, homeDirectory: homeDirectory)
             let outcome = await Self.execute(helper, environment: environment, timeout: timeout)

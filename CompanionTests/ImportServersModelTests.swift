@@ -205,6 +205,44 @@ struct ImportServersModelTests {
         #expect(result.servers[0].configuration.headers == ["x-static": "s"])
     }
 
+    @Test func cancellingResolutionStopsLaunchingHelpers() async {
+        let runner = GatedHeadersHelperRunner()
+        let model = await resolutionModel(
+            runner: runner,
+            servers: [helperServer("A", helper: "a"), helperServer("B", helper: "b")])
+        model.selectAll()
+
+        let resolution = Task { await model.resolveSelectedServers() }
+        await runner.waitUntilStarted()
+        resolution.cancel()
+        runner.release()
+        _ = await resolution.value
+
+        #expect(runner.ranCommands == ["a"])
+        #expect(!model.isResolving)
+    }
+
+    @Test func mergeKeepsHelperWarningsConsistentWithTheKeptServer() {
+        var withHelper = helperServer("h", helper: "get")
+        withHelper.warnings = [.runsHeadersHelper]
+        var skipped = helperServer("h", helper: nil)
+        skipped.warnings = [.headersHelperNotTrusted]
+        func helperWarnings(_ server: DiscoveredServer) -> [ImportWarning] {
+            server.warnings.filter {
+                [.runsHeadersHelper, .headersHelperNotTrusted, .headersHelperNotApproved]
+                    .contains($0)
+            }
+        }
+
+        let helperFirst = ImportServersModel.merge([withHelper, skipped])
+        #expect(helperFirst.count == 1)
+        #expect(helperWarnings(helperFirst[0]) == [.runsHeadersHelper])
+
+        let skippedFirst = ImportServersModel.merge([skipped, withHelper])
+        #expect(skippedFirst.count == 1)
+        #expect(helperWarnings(skippedFirst[0]) == [.headersHelperNotTrusted])
+    }
+
     @Test func resolveSetsAndClearsIsResolving() async {
         let runner = GatedHeadersHelperRunner()
         let model = await resolutionModel(
@@ -223,7 +261,10 @@ struct ImportServersModelTests {
 }
 
 /// Suspends inside `run` until the test calls `release()`.
-private struct GatedHeadersHelperRunner: HeadersHelperRunning {
+private final class GatedHeadersHelperRunner: HeadersHelperRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var commands: [String] = []
+    var ranCommands: [String] { lock.withLock { commands } }
     private let started: AsyncStream<Void>
     private let startedContinuation: AsyncStream<Void>.Continuation
     private let gate: AsyncStream<Void>
@@ -241,6 +282,7 @@ private struct GatedHeadersHelperRunner: HeadersHelperRunning {
     func release() { gateContinuation.yield() }
 
     func run(_ helper: HeadersHelper) async throws -> [String: String] {
+        lock.withLock { commands.append(helper.command) }
         startedContinuation.yield()
         for await _ in gate { break }
         return [:]

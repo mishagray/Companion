@@ -161,7 +161,7 @@ struct ClaudeCodeSourceTests {
     @Test func projectMCPJSONHelperNeedsTrust() throws {
         let trusted = scan([
             "\(home)/.claude.json":
-                #"{"projects": {"/Users/tester/dev/a": {"hasTrustDialogAccepted": true}}}"#,
+                #"{"projects": {"/Users/tester/dev/a": {"hasTrustDialogAccepted": true, "enabledMcpjsonServers": ["h"]}}}"#,
             "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
         ])
         let helper = try #require(trusted.servers.first?.headersHelper)
@@ -169,11 +169,40 @@ struct ClaudeCodeSourceTests {
         #expect(helper.removesCredentialVariables)
 
         let untrusted = scan([
-            "\(home)/.claude.json": #"{"projects": {"/Users/tester/dev/a": {}}}"#,
+            "\(home)/.claude.json":
+                #"{"projects": {"/Users/tester/dev/a": {"enabledMcpjsonServers": ["h"]}}}"#,
             "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
         ])
         #expect(untrusted.servers.first?.headersHelper == nil)
         #expect(untrusted.servers.first?.warnings.contains(.headersHelperNotTrusted) == true)
+    }
+
+    @Test func unapprovedProjectServersSkipTheirHelper() throws {
+        for entry in [
+            #"{"hasTrustDialogAccepted": true, "enabledMcpjsonServers": ["other"]}"#,
+            #"{"hasTrustDialogAccepted": true, "enabledMcpjsonServers": ["h"], "disabledMcpjsonServers": ["h"]}"#,
+        ] {
+            let scan = scan([
+                "\(home)/.claude.json": #"{"projects": {"/Users/tester/dev/a": \#(entry)}}"#,
+                "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
+            ])
+            let server = try #require(scan.servers.first)
+            #expect(server.headersHelper == nil)
+            #expect(server.warnings == [.headersHelperNotApproved, .notApprovedInClient])
+        }
+    }
+
+    @Test func approvedTrustedProjectServerKeepsItsHelper() throws {
+        let scan = scan([
+            "\(home)/.claude.json": #"""
+            {"projects": {"/Users/tester/dev/a": {"hasTrustDialogAccepted": true,
+              "enabledMcpjsonServers": ["h"]}}}
+            """#,
+            "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
+        ])
+        let server = try #require(scan.servers.first)
+        #expect(server.headersHelper != nil)
+        #expect(server.warnings == [.runsHeadersHelper])
     }
 
     @Test func missingConfigGivesNoServersAndNoIssues() {

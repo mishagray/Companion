@@ -91,7 +91,16 @@ struct ClaudeCodeSource: MCPConfigSource {
                 for index in parsed.servers.indices {
                     let name = parsed.servers[index].name
                     let approved = (enabled.contains(name) || enableAll) && !disabled.contains(name)
-                    if !approved { parsed.servers[index].warnings.append(.notApprovedInClient) }
+                    if !approved {
+                        // Claude Code never connects an unapproved server, so it never runs its helper.
+                        if let helperIndex = parsed.servers[index].warnings.firstIndex(
+                            of: .runsHeadersHelper)
+                        {
+                            parsed.servers[index].warnings[helperIndex] = .headersHelperNotApproved
+                        }
+                        parsed.servers[index].headersHelper = nil
+                        parsed.servers[index].warnings.append(.notApprovedInClient)
+                    }
                 }
                 scan.add(parsed)
             }
