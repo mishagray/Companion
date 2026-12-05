@@ -11,6 +11,7 @@
         @State private var model = ImportServersModel()
         @State private var showsIssues = false
         @State private var pendingResolution: PendingResolution?
+        @State private var resolveTask: Task<Void, Never>?
 
         /// Helper failures waiting for the user to choose Add Anyway or Cancel.
         private struct PendingResolution {
@@ -34,14 +35,16 @@
                 Divider()
 
                 ServerFormButtons(
-                    cancelAction: onCancel,
+                    cancelAction: cancel,
                     saveAction: addSelected,
                     saveTitle: addTitle,
                     isValid: !model.selectedIDs.isEmpty && !model.isResolving
+                        && resolveTask == nil
                 )
             }
             .frame(width: 600, height: 560)
             .background(.background)
+            .onDisappear { resolveTask?.cancel() }
             .task {
                 await model.scan(isAlreadyAdded: { store.isAlreadyAdded($0) })
             }
@@ -61,8 +64,11 @@
         }
 
         private func addSelected() {
-            Task {
+            guard resolveTask == nil else { return }
+            resolveTask = Task {
                 let result = await model.resolveSelectedServers()
+                guard !Task.isCancelled else { return }
+                resolveTask = nil
                 if result.failures.isEmpty {
                     onImport(result.servers)
                 } else {
@@ -70,6 +76,12 @@
                         servers: result.servers, failures: result.failures)
                 }
             }
+        }
+
+        private func cancel() {
+            resolveTask?.cancel()
+            resolveTask = nil
+            onCancel()
         }
 
         private func failureMessage(_ failures: [ImportServersModel.HelperFailure]) -> String {

@@ -157,7 +157,7 @@ struct ImportServersModelTests {
     }
 
     private func resolutionModel(
-        runner: FakeHeadersHelperRunner, servers: [DiscoveredServer]
+        runner: any HeadersHelperRunning, servers: [DiscoveredServer]
     ) async -> ImportServersModel {
         var scan = ImportScan()
         scan.servers = servers
@@ -206,13 +206,44 @@ struct ImportServersModelTests {
     }
 
     @Test func resolveSetsAndClearsIsResolving() async {
-        let runner = FakeHeadersHelperRunner(results: ["a": .success([:])])
+        let runner = GatedHeadersHelperRunner()
         let model = await resolutionModel(
             runner: runner, servers: [helperServer("A", helper: "a")])
         model.selectAll()
         #expect(!model.isResolving)
-        _ = await model.resolveSelectedServers()
+
+        let resolution = Task { await model.resolveSelectedServers() }
+        await runner.waitUntilStarted()
+        #expect(model.isResolving)
+
+        runner.release()
+        _ = await resolution.value
         #expect(!model.isResolving)
+    }
+}
+
+/// Suspends inside `run` until the test calls `release()`.
+private struct GatedHeadersHelperRunner: HeadersHelperRunning {
+    private let started: AsyncStream<Void>
+    private let startedContinuation: AsyncStream<Void>.Continuation
+    private let gate: AsyncStream<Void>
+    private let gateContinuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (started, startedContinuation) = AsyncStream.makeStream()
+        (gate, gateContinuation) = AsyncStream.makeStream()
+    }
+
+    func waitUntilStarted() async {
+        for await _ in started { return }
+    }
+
+    func release() { gateContinuation.yield() }
+
+    func run(_ helper: HeadersHelper) async throws -> [String: String] {
+        startedContinuation.yield()
+        for await _ in gate { break }
+        return [:]
     }
 }
 
