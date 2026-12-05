@@ -120,13 +120,20 @@ Record the macOS and Xcode versions with the results.
   Open Edit Server and confirm that the token is in the bearer token field,
   not in the headers.
 - [ ] Import a plugin server that uses `headersHelper`, such as the Slack MCP plugin.
-  Confirm the "Runs headersHelper when added" badge.
+  Confirm the "Runs headersHelper when added" badge
+  and the `headersHelper: <command>` line under the server's URL.
   After adding, confirm that Edit Server shows the token in the bearer token field,
   that Headers no longer lists `Authorization`, and that the server connects.
 - [ ] Make a helper fail, for example by temporarily renaming the command it calls.
   Confirm the alert, then confirm Add Anyway adds the server with its static headers.
 - [ ] Confirm that a project `.mcp.json` server with a helper, in a folder that
   Claude Code hasn't trusted, shows "headersHelper skipped: folder not trusted".
+- [ ] Confirm that a project `.mcp.json` server that Claude Code hasn't approved
+  shows "headersHelper skipped: not approved in Claude Code" and doesn't run its helper.
+- [ ] Check an import with a slow helper, such as `sleep 5; echo '{}'`, and click Cancel
+  during "Running headers helpers…". Confirm that nothing is added.
+- [ ] After a helper's token expires, open Edit Server, paste a new token,
+  and confirm that the server connects again.
 
 ## Other platforms
 

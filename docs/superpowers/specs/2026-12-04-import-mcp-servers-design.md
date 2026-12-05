@@ -228,6 +228,14 @@ and passes the output to `MCPServerEntryParser.applyingHelperHeaders(_:to:)`.
 
 - The command runs with `/bin/sh -c` and must print a JSON object of strings.
   It is given up on after 10 seconds.
+  The runner starts the shell as the leader of its own process group with `posix_spawn`
+  and reads and waits on dispatch queues, never on the Swift concurrency pool.
+  On timeout or cancel it sends SIGTERM to the group and SIGKILL after one second,
+  so pipeline and `$(…)` children can't outlive the helper.
+- Only Claude's placeholders (`${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PROJECT_DIR}`,
+  with or without `:-default`) are substituted in the command.
+  Every other `${…}` and `$…` is left for the shell, and the command adds no
+  "Needs variable" warnings.
 - Helper headers override static headers with the same name, compared without regard to case.
   The `Authorization: Bearer` rule then runs on the merged headers,
   so the token goes to the Keychain and the helper isn't saved.
@@ -240,6 +248,10 @@ and passes the output to `MCPServerEntryParser.applyingHelperHeaders(_:to:)`.
   `hasTrustDialogAccepted == true` for the project.
   Otherwise the server keeps its static headers and shows
   "headersHelper skipped: folder not trusted".
+- A project `.mcp.json` server that Claude Code hasn't approved skips its helper too,
+  because Claude Code never connects it.
+  It shows "headersHelper skipped: not approved in Claude Code"
+  next to "Not approved in Claude Code".
 - For project `.mcp.json` and plugin helpers, inherited variables that look like
   credentials (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AUTH`; `GIT_CONFIG_KEY_<n>` is kept)
   and `ANTHROPIC_CUSTOM_HEADERS` are removed.
@@ -247,6 +259,13 @@ and passes the output to `MCPServerEntryParser.applyingHelperHeaders(_:to:)`.
   If any fail, an alert lists each "<server>: <message>" with Add Anyway and Cancel.
   Add Anyway adds all checked servers, the failed ones with their static headers.
   Cancel leaves the sheet open.
+- Tokens a helper returns are saved once and they expire.
+  To refresh one, open Edit Server and paste a new token,
+  or remove the server and import it again.
+  While the server exists, it shows "Already added".
+- Helper headers other than `Authorization: Bearer`, such as `x-mcp-uri` or an API key,
+  are saved in plain text in `servers.json`, the same as static headers.
+- The row shows the helper command (`headersHelper: …`) before anything runs.
 - Claude Desktop doesn't document `headersHelper`, so it stays flagged as an unsupported field.
 
 ## UI and data flow
