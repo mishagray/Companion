@@ -93,6 +93,14 @@ Record the macOS and Xcode versions with the results.
 - [ ] Subscribe to a resource that supports subscriptions.
   Call `toggle-subscriber-updates`.
   Confirm that the resource shows an update notice.
+- [ ] Add an HTTP server with a headers helper that prints its headers,
+  for example the Slack MCP plugin's helper.
+  Confirm that it connects and that nothing from the helper's output
+  appears in Edit Server or in `servers.json`.
+- [ ] Change the helper so it fails (for example `exit 1`) and reconnect.
+  Confirm that the server shows "headersHelper failed: …".
+- [ ] Use a server whose token expires, or a helper that returns a new token each run.
+  After a 401, confirm that the call succeeds on the retry with the fresh token.
 
 ## Import
 

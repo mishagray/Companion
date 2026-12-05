@@ -121,15 +121,18 @@ actor MCPServerConnections: ServerConnecting {
     private let featureHandler: (any ClientFeatureHandling)?
     private let keychain: KeychainStore
     private let settingsStore: ServerSettingsStore
+    private let headersHelperRunner: any HeadersHelperRunning
 
     init(
         featureHandler: (any ClientFeatureHandling)? = nil,
         keychain: KeychainStore = KeychainStore(),
-        settingsStore: ServerSettingsStore = ServerSettingsStore()
+        settingsStore: ServerSettingsStore = ServerSettingsStore(),
+        headersHelperRunner: any HeadersHelperRunning = ShellHeadersHelperRunner()
     ) {
         self.featureHandler = featureHandler
         self.keychain = keychain
         self.settingsStore = settingsStore
+        self.headersHelperRunner = headersHelperRunner
     }
 
     func setEventHandler(_ handler: (@Sendable (ServerEvent) -> Void)?) {
@@ -551,7 +554,15 @@ actor MCPServerConnections: ServerConnecting {
             let tokenStorage: any TokenStorage = draft == nil
                 ? KeychainTokenStorage(keychain: keychain, serverName: server.name)
                 : InMemoryTokenStorage()
-            let authorizer = oauthAuthorizer(settings: settings, tokenStorage: tokenStorage)
+            let helperSession = try await HeadersHelperSession.connected(
+                for: server,
+                sidecar: settings.sidecar,
+                runner: headersHelperRunner,
+                homeDirectory: URL.homeDirectory.path(percentEncoded: false)
+            )
+            let authorizer: (any HTTPClientAuthorizer)? =
+                helperSession.map { HeadersHelperAuthorizer(helperSession: $0) }
+                ?? oauthAuthorizer(settings: settings, tokenStorage: tokenStorage)
 
             transport = HTTPClientTransport(
                 endpoint: url,
@@ -559,14 +570,15 @@ actor MCPServerConnections: ServerConnecting {
                 authorizer: authorizer,
                 requestModifier: { request in
                     var modified = request
-                    for (field, value) in headers {
-                        modified.setValue(value, forHTTPHeaderField: field)
-                    }
-                    if let bearerToken = settings.bearerToken,
+                    let bearerToken =
                         modified.value(forHTTPHeaderField: "Authorization") == nil
-                    {
-                        modified.setValue(
-                            "Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                        ? settings.bearerToken : nil
+                    let merged = HeaderMerge.requestHeaders(
+                        staticHeaders: headers,
+                        helper: helperSession?.cachedHeaders,
+                        bearerToken: bearerToken)
+                    for (field, value) in merged {
+                        modified.setValue(value, forHTTPHeaderField: field)
                     }
                     return modified
                 }
