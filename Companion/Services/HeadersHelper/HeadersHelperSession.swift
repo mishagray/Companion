@@ -7,9 +7,9 @@ final class HeadersHelperSession: @unchecked Sendable {
     let helper: HeadersHelper
     private let runner: any HeadersHelperRunning
     private let lock = NSLock()
-    private let now: @Sendable () -> Date
+    private let now: @Sendable () -> TimeInterval
     private var headers: [String: String]?
-    private var lastRefreshFinished: Date?
+    private var lastRefreshFinished: TimeInterval?
     private var inFlight: Task<[String: String], any Error>?
 
     /// How long after a successful refresh a 401 or 403 is treated as final.
@@ -23,7 +23,7 @@ final class HeadersHelperSession: @unchecked Sendable {
     init(
         helper: HeadersHelper,
         runner: any HeadersHelperRunning,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.helper = helper
         self.runner = runner
@@ -31,10 +31,12 @@ final class HeadersHelperSession: @unchecked Sendable {
     }
 
     /// Whether the helper succeeded within `freshnessWindow`.
+    ///
+    /// Uses a monotonic clock, so a wall-clock change cannot make a stale refresh look fresh.
     var refreshedRecently: Bool {
         lock.withLock {
             guard let lastRefreshFinished else { return false }
-            return now().timeIntervalSince(lastRefreshFinished) < Self.freshnessWindow
+            return (0..<Self.freshnessWindow).contains(now() - lastRefreshFinished)
         }
     }
 
@@ -50,8 +52,10 @@ final class HeadersHelperSession: @unchecked Sendable {
     /// waits for that run and gets its result.
     ///
     /// Cancellation: when any waiting caller is cancelled, the shared run is cancelled
-    /// and every waiter sees the failure. This is simpler than counting waiters, and
-    /// callers here are the SDK's requests for one connection, which are cancelled together.
+    /// and every waiter sees the failure. This is simpler than counting waiters. The MCP SDK
+    /// sends each request from an unstructured inner `Task`, so cancelling a request never
+    /// reaches a refresh started by `handleChallenge`. In practice the only cancellable waiter
+    /// is the connect-time refresh, which is the only waiter at that point.
     func refresh() async throws {
         let task: Task<[String: String], any Error> = lock.withLock {
             if let inFlight { return inFlight }

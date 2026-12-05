@@ -65,9 +65,9 @@ private func server(helper: String?, name: String = "S") -> Server {
 
 private final class Clock: @unchecked Sendable {
     private let lock = NSLock()
-    private var date = Date(timeIntervalSince1970: 1_000_000)
-    var now: Date { lock.withLock { date } }
-    func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
+    private var time: TimeInterval = 1_000
+    var now: TimeInterval { lock.withLock { time } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
 }
 
 private let home = "/Users/tester"
@@ -146,7 +146,7 @@ struct HeadersHelperSessionTests {
         #expect(runner.runCount == 0)
     }
 
-    @Test func concurrentRefreshesShareOneRun() async throws {
+    @Test(.timeLimit(.minutes(1))) func concurrentRefreshesShareOneRun() async throws {
         let runner = GatedRunner(["A": "1"])
         let helper = try #require(
             HeadersHelper(server: server(helper: "h"), sidecar: .init(), homeDirectory: home))
@@ -167,7 +167,7 @@ struct HeadersHelperSessionTests {
         #expect(runner.runCount == 2)
     }
 
-    @Test func cancellingARefreshCancelsTheRun() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingARefreshCancelsTheRun() async throws {
         let runner = GatedRunner(["A": "1"])
         let helper = try #require(
             HeadersHelper(server: server(helper: "h"), sidecar: .init(), homeDirectory: home))
@@ -298,7 +298,7 @@ struct HeadersHelperSessionTests {
         do {
             _ = try await HeadersHelperSession.connected(
                 for: server(helper: "h"), sidecar: .init(), runner: runner, homeDirectory: home,
-            directoryExists: { _ in true })
+                directoryExists: { _ in true })
             Issue.record("Expected a throw")
         } catch let error as ServerConnectionError {
             #expect(error.localizedDescription.contains("headersHelper failed"))
@@ -313,7 +313,7 @@ struct HeadersHelperSessionTests {
         await #expect(throws: CancellationError.self) {
             _ = try await HeadersHelperSession.connected(
                 for: server(helper: "h"), sidecar: .init(), runner: runner, homeDirectory: home,
-            directoryExists: { _ in true })
+                directoryExists: { _ in true })
         }
     }
 }
