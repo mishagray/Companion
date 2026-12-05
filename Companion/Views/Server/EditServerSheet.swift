@@ -18,6 +18,9 @@ struct EditServerSheet: View {
     @State private var oauthClientID: String
     @State private var oauthClientSecret: String
     @State private var rootRows: [RootRow]
+    @State private var headersHelper: String
+    @State private var headersHelperWorkingDirectory: String
+    @State private var savedSidecar: ServerSidecarSettings
     @FocusState private var isNameFieldFocused: Bool
 
     @Environment(ServerStore.self) private var serverStore
@@ -56,6 +59,10 @@ struct EditServerSheet: View {
         let settingsStore = ServerSettingsStore()
         let keychain = KeychainStore()
         let sidecar = settingsStore.settings(forServerNamed: server.name)
+        self._savedSidecar = State(initialValue: sidecar)
+        self._headersHelper = State(initialValue: config.headersHelper ?? "")
+        self._headersHelperWorkingDirectory = State(
+            initialValue: sidecar.headersHelperWorkingDirectory ?? "")
         self._rootRows = State(initialValue: RootRow.rows(from: sidecar.roots))
         self._useOAuth = State(initialValue: sidecar.useOAuth)
         self._oauthClientID = State(initialValue: sidecar.oauthClientID ?? "")
@@ -70,6 +77,12 @@ struct EditServerSheet: View {
     private var trimmedName: String {
         serverName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private var trimmedHeadersHelper: String {
+        headersHelper.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasHeadersHelper: Bool { !trimmedHeadersHelper.isEmpty }
 
     private var isNameAvailable: Bool {
         serverStore.isNameAvailable(trimmedName, excluding: server.id)
@@ -164,12 +177,21 @@ struct EditServerSheet: View {
                             isDisabled: testModel.isTesting
                         )
 
+                        HeadersHelperFields(
+                            command: $headersHelper,
+                            workingDirectory: $headersHelperWorkingDirectory,
+                            isDisabled: testModel.isTesting
+                        )
+                        .onChange(of: headersHelper) { testModel.reset() }
+
                         HTTPAuthFields(
                             bearerToken: $bearerToken,
                             useOAuth: $useOAuth,
                             oauthClientID: $oauthClientID,
                             oauthClientSecret: $oauthClientSecret,
-                            isDisabled: testModel.isTesting
+                            isDisabled: testModel.isTesting,
+                            oauthUnavailableReason: hasHeadersHelper
+                                ? "OAuth isn't used when a headers helper is set." : nil
                         )
                     }
 
@@ -293,24 +315,30 @@ struct EditServerSheet: View {
                 guard !trimmedUrl.isEmpty else { return nil }
 
                 return .streamableHTTP(
-                    .init(url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows)))
+                    .init(
+                        url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows),
+                        headersHelper: trimmedHeadersHelper.nonempty))
             }
         #else
             let trimmedUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedUrl.isEmpty else { return nil }
 
             return .streamableHTTP(
-                .init(url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows)))
+                .init(
+                    url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows),
+                    headersHelper: server.configuration.headersHelper))
         #endif
     }
 
     private var connectionSettings: ServerConnectionSettings {
-        ServerConnectionSettings(
-            sidecar: ServerSidecarSettings(
-                roots: RootRow.roots(from: rootRows),
-                useOAuth: useOAuth,
-                oauthClientID: oauthClientID.trimmingCharacters(in: .whitespacesAndNewlines).nonempty
-            ),
+        var sidecar = savedSidecar
+        sidecar.roots = RootRow.roots(from: rootRows)
+        sidecar.useOAuth = useOAuth
+        sidecar.oauthClientID = oauthClientID.trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+        sidecar.headersHelperWorkingDirectory = headersHelperWorkingDirectory
+            .trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+        return ServerConnectionSettings(
+            sidecar: sidecar,
             bearerToken: bearerToken.nonempty,
             oauthClientSecret: oauthClientSecret.nonempty
         )

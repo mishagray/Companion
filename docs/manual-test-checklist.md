@@ -101,6 +101,9 @@ Record the macOS and Xcode versions with the results.
   Confirm that the server shows "headersHelper failed: …".
 - [ ] Use a server whose token expires, or a helper that returns a new token each run.
   After a 401, confirm that the call succeeds on the retry with the fresh token.
+- [ ] In Add Server, enter a headers helper and confirm that the OAuth toggle is disabled
+  with "OAuth isn't used when a headers helper is set."
+  Use Test Connection and confirm that it runs the helper.
 
 ## Import
 

@@ -169,6 +169,7 @@ struct HTTPAuthFields: View {
     @Binding var oauthClientID: String
     @Binding var oauthClientSecret: String
     var isDisabled: Bool = false
+    var oauthUnavailableReason: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -180,6 +181,13 @@ struct HTTPAuthFields: View {
                 .disableAutocorrection(true)
 
             Toggle("Use OAuth 2.1 sign-in", isOn: $useOAuth)
+                .disabled(oauthUnavailableReason != nil)
+
+            if let oauthUnavailableReason {
+                Text(oauthUnavailableReason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             if useOAuth {
                 TextField("OAuth Client ID (optional)", text: $oauthClientID)
@@ -197,6 +205,35 @@ struct HTTPAuthFields: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
+        }
+        .disabled(isDisabled)
+    }
+}
+
+// MARK: - Headers helper fields
+
+struct HeadersHelperFields: View {
+    @Binding var command: String
+    @Binding var workingDirectory: String
+    var isDisabled: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Headers Helper")
+                .font(.headline)
+            TextField("Command (optional)", text: $command)
+                .textFieldStyle(.roundedBorder)
+                .font(.body.monospaced())
+                .disableAutocorrection(true)
+            TextField("Run in (optional)", text: $workingDirectory, prompt: Text("~"))
+                .textFieldStyle(.roundedBorder)
+                .disableAutocorrection(true)
+            Text(
+                "Runs on every connect and again after a 401 or 403. "
+                    + "Its JSON output overrides the headers above."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .disabled(isDisabled)
     }

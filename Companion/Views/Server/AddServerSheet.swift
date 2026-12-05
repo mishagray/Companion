@@ -21,6 +21,8 @@ struct AddServerSheet: View {
     @State private var oauthClientID = ""
     @State private var oauthClientSecret = ""
     @State private var rootRows: [RootRow] = []
+    @State private var headersHelper = ""
+    @State private var headersHelperWorkingDirectory = ""
     @FocusState private var isNameFieldFocused: Bool
 
     @Environment(ServerStore.self) private var serverStore
@@ -29,6 +31,12 @@ struct AddServerSheet: View {
     private var trimmedName: String {
         serverName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private var trimmedHeadersHelper: String {
+        headersHelper.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasHeadersHelper: Bool { !trimmedHeadersHelper.isEmpty }
 
     private var isNameAvailable: Bool {
         serverStore.isNameAvailable(trimmedName)
@@ -125,12 +133,21 @@ struct AddServerSheet: View {
                             isDisabled: testModel.isTesting
                         )
 
+                        HeadersHelperFields(
+                            command: $headersHelper,
+                            workingDirectory: $headersHelperWorkingDirectory,
+                            isDisabled: testModel.isTesting
+                        )
+                        .onChange(of: headersHelper) { testModel.reset() }
+
                         HTTPAuthFields(
                             bearerToken: $bearerToken,
                             useOAuth: $useOAuth,
                             oauthClientID: $oauthClientID,
                             oauthClientSecret: $oauthClientSecret,
-                            isDisabled: testModel.isTesting
+                            isDisabled: testModel.isTesting,
+                            oauthUnavailableReason: hasHeadersHelper
+                                ? "OAuth isn't used when a headers helper is set." : nil
                         )
                     }
 
@@ -259,7 +276,9 @@ struct AddServerSheet: View {
                 guard !trimmedUrl.isEmpty else { return nil }
 
                 return .streamableHTTP(
-                    .init(url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows)))
+                    .init(
+                        url: trimmedUrl, headers: KeyValueRow.dictionary(from: headerRows),
+                        headersHelper: trimmedHeadersHelper.nonempty))
             }
         #else
             let trimmedUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -275,7 +294,9 @@ struct AddServerSheet: View {
             sidecar: ServerSidecarSettings(
                 roots: RootRow.roots(from: rootRows),
                 useOAuth: useOAuth,
-                oauthClientID: oauthClientID.trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+                oauthClientID: oauthClientID.trimmingCharacters(in: .whitespacesAndNewlines).nonempty,
+                headersHelperWorkingDirectory: headersHelperWorkingDirectory
+                    .trimmingCharacters(in: .whitespacesAndNewlines).nonempty
             ),
             bearerToken: bearerToken.nonempty,
             oauthClientSecret: oauthClientSecret.nonempty
