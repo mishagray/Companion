@@ -259,6 +259,18 @@ struct MCPServerEntryParserTests {
         #expect(server.bearerToken == nil)
     }
 
+    @Test func headersHelperCommandExpandsOnlyClaudePlaceholders() throws {
+        let server = try server(
+            #"{"type": "http", "url": "https://example.com/mcp", "headersHelper": "${CLAUDE_PLUGIN_ROOT}/bin/h --home ${HOME} --x ${X:-d} --r ${CLAUDE_PLUGIN_ROOT:-/fallback} $HOME"}"#,
+            variables: ["CLAUDE_PLUGIN_ROOT": "/p"],
+            helper: .run(
+                workingDirectory: "/p", environment: [:], removesCredentialVariables: false))
+        #expect(
+            server.headersHelper?.command
+                == "/p/bin/h --home ${HOME} --x ${X:-d} --r /p $HOME")
+        #expect(server.warnings == [.runsHeadersHelper])
+    }
+
     @Test func headersHelperNotTrustedIsSkipped() throws {
         let server = try server(
             helperEntry, variables: ["ROOT": "/plugins/x"], helper: .notTrusted)

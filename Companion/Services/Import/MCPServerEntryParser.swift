@@ -142,7 +142,8 @@ enum MCPServerEntryParser {
                     environment["CLAUDE_CODE_MCP_SERVER_NAME"] = name
                     environment["CLAUDE_CODE_MCP_SERVER_URL"] = url
                     helper = HeadersHelper(
-                        command: expander.expand(raw),
+                        // The shell expands the rest, such as `${HOME}` and `${X:-d}`.
+                        command: expander.expandKnownVariables(raw),
                         workingDirectory: directory,
                         environment: environment,
                         removesCredentialVariables: removes)
@@ -288,6 +289,17 @@ final class VariableExpander {
     }
 
     func expand(_ text: String) -> String {
+        expand(text, onlyKnownVariables: false)
+    }
+
+    /// Fills in only the names that have a value. Other `${…}` text stays exactly as
+    /// written, defaults included, and isn't recorded as unresolved. Use it for text a
+    /// shell will expand.
+    func expandKnownVariables(_ text: String) -> String {
+        expand(text, onlyKnownVariables: true)
+    }
+
+    private func expand(_ text: String, onlyKnownVariables: Bool) -> String {
         var result = ""
         var rest = text[...]
         while let open = rest.range(of: "${") {
@@ -310,11 +322,13 @@ final class VariableExpander {
 
             if Self.isValidName(name), let value = variables[String(name)] {
                 result += value
-            } else if Self.isValidName(name), let fallback {
+            } else if !onlyKnownVariables, Self.isValidName(name), let fallback {
                 result += fallback
             } else {
                 result += rest[open.lowerBound...close]
-                if Self.isValidName(name), !unresolved.contains(String(name)) {
+                if !onlyKnownVariables, Self.isValidName(name),
+                    !unresolved.contains(String(name))
+                {
                     unresolved.append(String(name))
                 }
             }
