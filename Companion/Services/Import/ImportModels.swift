@@ -61,6 +61,11 @@ enum ImportWarning: Hashable, Sendable {
     case disabledInClient
     /// A project `.mcp.json` server that Claude Code hasn't approved.
     case notApprovedInClient
+    /// The server has a `headersHelper` that runs when the server is added.
+    case runsHeadersHelper
+    /// The server has a `headersHelper`, but the client wouldn't run it
+    /// because the folder isn't trusted.
+    case headersHelperNotTrusted
 
     func message(client: ImportClient) -> String {
         switch self {
@@ -68,6 +73,8 @@ enum ImportWarning: Hashable, Sendable {
         case .unsupportedField(let name): "\(name) not supported"
         case .disabledInClient: "Disabled in \(client.displayName)"
         case .notApprovedInClient: "Not approved in \(client.displayName)"
+        case .runsHeadersHelper: "Runs headersHelper when added"
+        case .headersHelperNotTrusted: "headersHelper skipped: folder not trusted"
         }
     }
 }
@@ -77,6 +84,19 @@ struct ImportIssue: Error, Hashable, Sendable {
     /// The display path of the file, such as `~/.claude.json`.
     var location: String
     var message: String
+}
+
+/// A shell command that prints extra HTTP headers as JSON.
+struct HeadersHelper: Hashable, Sendable {
+    /// The shell command, with `${…}` placeholders already filled in.
+    var command: String
+    /// The directory the client runs the command in.
+    var workingDirectory: String
+    /// Variables added on top of the inherited environment.
+    var environment: [String: String]
+    /// Whether to drop inherited variables that look like credentials.
+    /// Claude Code does this for project `.mcp.json` and plugin helpers.
+    var removesCredentialVariables: Bool
 }
 
 /// A server found in another client's configuration.
@@ -89,6 +109,8 @@ struct DiscoveredServer: Identifiable, Hashable, Sendable {
     /// A token taken from an `Authorization: Bearer …` header.
     var bearerToken: String?
     var warnings: [ImportWarning]
+    /// Runs when the server is added. Nil when the entry has none or the client wouldn't run it.
+    var headersHelper: HeadersHelper? = nil
 
     /// Equal for servers that `ImportServersModel.merge` combines.
     /// The configuration is encoded with sorted keys so that equal `env` and

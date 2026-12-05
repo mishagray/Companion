@@ -217,6 +217,73 @@ struct MCPServerEntryParserTests {
                 == [.unsupportedField(name: "headersHelper"), .unsupportedField(name: "oauth")])
     }
 
+    // MARK: - headersHelper
+
+    private func server(
+        _ text: String, variables: [String: String] = [:],
+        helper: MCPServerEntryParser.HeadersHelperPolicy
+    ) throws -> DiscoveredServer {
+        var context = self.context
+        context.variables = variables
+        context.headersHelper = helper
+        return try MCPServerEntryParser.parse(name: "server", entry: try json(text), context: context)
+            .get()
+    }
+
+    private let helperEntry = #"""
+        {"type": "http", "url": "https://example.com/mcp",
+         "headers": {"Authorization": "placeholder"},
+         "headersHelper": "${ROOT}/get-headers.sh"}
+        """#
+
+    @Test func headersHelperIsRecordedWithRunPolicy() throws {
+        let server = try server(
+            helperEntry, variables: ["ROOT": "/plugins/x"],
+            helper: .run(
+                workingDirectory: "/plugins/x",
+                environment: ["CLAUDE_PLUGIN_ROOT": "/plugins/x"],
+                removesCredentialVariables: true))
+        #expect(
+            server.headersHelper
+                == HeadersHelper(
+                    command: "/plugins/x/get-headers.sh",
+                    workingDirectory: "/plugins/x",
+                    environment: [
+                        "CLAUDE_PLUGIN_ROOT": "/plugins/x",
+                        "CLAUDE_CODE_MCP_SERVER_NAME": "server",
+                        "CLAUDE_CODE_MCP_SERVER_URL": "https://example.com/mcp",
+                    ],
+                    removesCredentialVariables: true))
+        #expect(server.warnings == [.runsHeadersHelper])
+        #expect(server.configuration.headers == ["Authorization": "placeholder"])
+        #expect(server.bearerToken == nil)
+    }
+
+    @Test func headersHelperNotTrustedIsSkipped() throws {
+        let server = try server(
+            helperEntry, variables: ["ROOT": "/plugins/x"], helper: .notTrusted)
+        #expect(server.headersHelper == nil)
+        #expect(server.warnings == [.headersHelperNotTrusted])
+    }
+
+    @Test func stdioEntryIgnoresHeadersHelper() throws {
+        let server = try server(
+            #"{"command": "server", "headersHelper": "x"}"#,
+            helper: .run(
+                workingDirectory: "/w", environment: [:], removesCredentialVariables: false))
+        #expect(server.headersHelper == nil)
+        #expect(server.warnings.isEmpty)
+    }
+
+    @Test func blankHeadersHelperIsIgnored() throws {
+        let server = try server(
+            #"{"type": "http", "url": "https://example.com/mcp", "headersHelper": "  "}"#,
+            helper: .run(
+                workingDirectory: "/w", environment: [:], removesCredentialVariables: false))
+        #expect(server.headersHelper == nil)
+        #expect(server.warnings.isEmpty)
+    }
+
     @Test func disabledEntryIsFlagged() throws {
         let server = try server(#"{"command": "server", "disabled": true}"#)
         #expect(server.warnings == [.disabledInClient])

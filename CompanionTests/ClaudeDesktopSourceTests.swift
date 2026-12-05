@@ -31,6 +31,18 @@ struct ClaudeDesktopSourceTests {
         #expect(scan.issues.isEmpty)
     }
 
+    @Test func headersHelperIsUnsupported() throws {
+        let scan = scan([
+            configPath: #"""
+            {"mcpServers": {"h": {"type": "http", "url": "https://h.example.com/mcp",
+                                  "headersHelper": "get-headers"}}}
+            """#
+        ])
+        let server = try #require(scan.servers.first)
+        #expect(server.headersHelper == nil)
+        #expect(server.warnings == [.unsupportedField(name: "headersHelper")])
+    }
+
     @Test func missingConfigGivesNothing() {
         let scan = scan([:])
         #expect(scan.servers.isEmpty)

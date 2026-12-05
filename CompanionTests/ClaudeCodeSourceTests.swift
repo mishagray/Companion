@@ -122,6 +122,60 @@ struct ClaudeCodeSourceTests {
         #expect(scan.servers.allSatisfy { !$0.warnings.contains(.notApprovedInClient) })
     }
 
+    // MARK: - headersHelper
+
+    private let helperServer = #"{"type": "http", "url": "https://h.example.com/mcp", "headersHelper": "get-headers"}"#
+
+    @Test func userScopeHelperRunsInClaudeFolder() throws {
+        let scan = scan([
+            "\(home)/.claude.json": #"{"mcpServers": {"h": \#(helperServer)}}"#
+        ])
+        let helper = try #require(scan.servers.first?.headersHelper)
+        #expect(helper.command == "get-headers")
+        #expect(helper.workingDirectory == "/Users/tester/.claude")
+        #expect(!helper.removesCredentialVariables)
+        #expect(helper.environment["CLAUDE_CODE_MCP_SERVER_NAME"] == "h")
+        #expect(scan.servers.first?.warnings == [.runsHeadersHelper])
+    }
+
+    @Test func localScopeHelperNeedsTrust() throws {
+        let trusted = scan([
+            "\(home)/.claude.json": #"""
+            {"projects": {"/Users/tester/dev/a": {"hasTrustDialogAccepted": true,
+              "mcpServers": {"h": \#(helperServer)}}}}
+            """#
+        ])
+        let helper = try #require(trusted.servers.first?.headersHelper)
+        #expect(helper.workingDirectory == "/Users/tester/dev/a")
+        #expect(!helper.removesCredentialVariables)
+
+        let untrusted = scan([
+            "\(home)/.claude.json": #"""
+            {"projects": {"/Users/tester/dev/a": {"mcpServers": {"h": \#(helperServer)}}}}
+            """#
+        ])
+        #expect(untrusted.servers.first?.headersHelper == nil)
+        #expect(untrusted.servers.first?.warnings == [.headersHelperNotTrusted])
+    }
+
+    @Test func projectMCPJSONHelperNeedsTrust() throws {
+        let trusted = scan([
+            "\(home)/.claude.json":
+                #"{"projects": {"/Users/tester/dev/a": {"hasTrustDialogAccepted": true}}}"#,
+            "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
+        ])
+        let helper = try #require(trusted.servers.first?.headersHelper)
+        #expect(helper.workingDirectory == "/Users/tester/dev/a")
+        #expect(helper.removesCredentialVariables)
+
+        let untrusted = scan([
+            "\(home)/.claude.json": #"{"projects": {"/Users/tester/dev/a": {}}}"#,
+            "\(home)/dev/a/.mcp.json": #"{"mcpServers": {"h": \#(helperServer)}}"#,
+        ])
+        #expect(untrusted.servers.first?.headersHelper == nil)
+        #expect(untrusted.servers.first?.warnings.contains(.headersHelperNotTrusted) == true)
+    }
+
     @Test func missingConfigGivesNoServersAndNoIssues() {
         let scan = scan([:])
         #expect(scan.servers.isEmpty)
@@ -191,6 +245,21 @@ struct ClaudeCodeSourceTests {
                 == .stdio(.init(command: "\(pluginRoot)/bin/apple-mail", args: ["--project", "."])))
         #expect(server.warnings.isEmpty)
         #expect(scan.checkedLocations.contains("~/.claude/plugins/installed_plugins.json"))
+    }
+
+    @Test func pluginHelperRunsInPluginRoot() throws {
+        let scan = scan([
+            installedPath: installedPlugins([("p@m", pluginRoot)]),
+            "\(pluginRoot)/.mcp.json": #"""
+            {"h": {"type": "http", "url": "https://h.example.com/mcp",
+                   "headersHelper": "${CLAUDE_PLUGIN_ROOT}/bin/headers"}}
+            """#,
+        ])
+        let helper = try #require(scan.servers.first?.headersHelper)
+        #expect(helper.command == "\(pluginRoot)/bin/headers")
+        #expect(helper.workingDirectory == pluginRoot)
+        #expect(helper.environment["CLAUDE_PLUGIN_ROOT"] == pluginRoot)
+        #expect(helper.removesCredentialVariables)
     }
 
     @Test func readsBarePluginMCPJSON() {

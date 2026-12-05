@@ -40,12 +40,25 @@ struct ClaudeCodeSource: MCPConfigSource {
         if let map = document["mcpServers"]?.objectValue {
             scan.add(
                 MCPServerEntryParser.parseServers(
-                    map, context: .init(client: client, origin: .user, location: location)))
+                    map,
+                    context: .init(
+                        client: client, origin: .user, location: location,
+                        headersHelper: .run(
+                            workingDirectory: environment.url(".claude").path(percentEncoded: false),
+                            environment: [:], removesCredentialVariables: false))))
         }
 
         let projects = document["projects"]?.objectValue ?? [:]
         for path in projects.keys.sorted() {
             let variables = ["CLAUDE_PROJECT_DIR": path]
+            let trusted = projects[path]?["hasTrustDialogAccepted"]?.boolValue == true
+            func policy(removesCredentialVariables: Bool) -> MCPServerEntryParser.HeadersHelperPolicy {
+                trusted
+                    ? .run(
+                        workingDirectory: path, environment: [:],
+                        removesCredentialVariables: removesCredentialVariables)
+                    : .notTrusted
+            }
 
             if let map = projects[path]?["mcpServers"]?.objectValue, !map.isEmpty {
                 scan.add(
@@ -53,7 +66,8 @@ struct ClaudeCodeSource: MCPConfigSource {
                         map,
                         context: .init(
                             client: client, origin: .local(projectPath: path),
-                            variables: variables, location: location)))
+                            variables: variables, location: location,
+                            headersHelper: policy(removesCredentialVariables: false))))
             }
 
             let projectFile = URL(filePath: path, directoryHint: .isDirectory)
@@ -66,7 +80,8 @@ struct ClaudeCodeSource: MCPConfigSource {
                     context: .init(
                         client: client, origin: .project(projectPath: path),
                         variables: variables,
-                        location: environment.displayPath(projectFile)))
+                        location: environment.displayPath(projectFile),
+                        headersHelper: policy(removesCredentialVariables: true)))
                 let entry = projects[path]
                 let enabled = Self.names(entry?["enabledMcpjsonServers"])
                 let disabled = Self.names(entry?["disabledMcpjsonServers"])
@@ -114,7 +129,11 @@ struct ClaudeCodeSource: MCPConfigSource {
                     client: client,
                     origin: .plugin(name: name),
                     variables: ["CLAUDE_PLUGIN_ROOT": installPath],
-                    location: ""
+                    location: "",
+                    headersHelper: .run(
+                        workingDirectory: installPath,
+                        environment: ["CLAUDE_PLUGIN_ROOT": installPath],
+                        removesCredentialVariables: true)
                 )
 
                 addServers(

@@ -8,6 +8,16 @@ import Foundation
 /// This is separate from `Server.Configuration`'s `Codable` conformance,
 /// which reads Companion's own `servers.json` and rejects types such as `"http"`.
 enum MCPServerEntryParser {
+    /// How a source's client treats a `headersHelper` field.
+    enum HeadersHelperPolicy: Sendable {
+        /// The client doesn't use `headersHelper`, so flag it as unsupported.
+        case unsupported
+        /// The client wouldn't run this helper, for example in an untrusted folder.
+        case notTrusted
+        /// Run the helper in `workingDirectory`, adding `environment`.
+        case run(workingDirectory: String, environment: [String: String], removesCredentialVariables: Bool)
+    }
+
     struct Context: Sendable {
         var client: ImportClient
         var origin: ImportOrigin
@@ -15,10 +25,11 @@ enum MCPServerEntryParser {
         var variables: [String: String] = [:]
         /// The display path of the file, used in issues.
         var location: String
+        var headersHelper: HeadersHelperPolicy = .unsupported
     }
 
     /// Fields that change how a client connects but that Companion can't represent.
-    private static let unsupportedFields = ["headersHelper", "oauth"]
+    private static let unsupportedFields = ["oauth"]
 
     /// The server map in a config document.
     ///
@@ -87,6 +98,8 @@ enum MCPServerEntryParser {
 
         let configuration: Server.Configuration
         var bearerToken: String?
+        var helper: HeadersHelper?
+        var helperWarning: ImportWarning?
 
         switch transport {
         case .stdio:
@@ -125,6 +138,25 @@ enum MCPServerEntryParser {
                 bearerToken = token
                 headers.removeValue(forKey: key)
             }
+            if let raw = object["headersHelper"]?.stringValue,
+                !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                switch context.headersHelper {
+                case .unsupported:
+                    helperWarning = .unsupportedField(name: "headersHelper")
+                case .notTrusted:
+                    helperWarning = .headersHelperNotTrusted
+                case .run(let directory, var environment, let removes):
+                    environment["CLAUDE_CODE_MCP_SERVER_NAME"] = name
+                    environment["CLAUDE_CODE_MCP_SERVER_URL"] = url
+                    helper = HeadersHelper(
+                        command: expander.expand(raw),
+                        workingDirectory: directory,
+                        environment: environment,
+                        removesCredentialVariables: removes)
+                    helperWarning = .runsHeadersHelper
+                }
+            }
             let finalHeaders = headers.isEmpty ? nil : headers
             configuration =
                 transport == .sse
@@ -133,6 +165,7 @@ enum MCPServerEntryParser {
         }
 
         var warnings = expander.unresolved.map { ImportWarning.unresolvedVariable(name: $0) }
+        if let helperWarning { warnings.append(helperWarning) }
         for field in unsupportedFields {
             if let value = object[field], value != .null {
                 warnings.append(.unsupportedField(name: field))
@@ -149,7 +182,8 @@ enum MCPServerEntryParser {
                 origins: [context.origin],
                 configuration: configuration,
                 bearerToken: bearerToken,
-                warnings: warnings
+                warnings: warnings,
+                headersHelper: helper
             ))
     }
 
