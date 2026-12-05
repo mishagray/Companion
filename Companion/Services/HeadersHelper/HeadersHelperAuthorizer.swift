@@ -5,7 +5,9 @@ import MCP
 ///
 /// The SDK calls `prepareAuthorization` before every request and ignores its errors,
 /// so it only runs the helper while nothing is cached. On a 401 or 403,
-/// `handleChallenge` runs the helper again and the SDK retries the request once.
+/// `handleChallenge` runs the helper again and the SDK retries the request once,
+/// unless the helper succeeded within `HeadersHelperSession.freshnessWindow`: then the
+/// credential was just rejected, so it returns false and the SDK reports the error.
 /// Headers themselves are applied by the transport's request modifier through
 /// `HeaderMerge`, so the helper's `Authorization` header wins over static headers.
 final class HeadersHelperAuthorizer: HTTPClientAuthorizer {
@@ -35,6 +37,7 @@ final class HeadersHelperAuthorizer: HTTPClientAuthorizer {
         session: URLSession
     ) async throws -> Bool {
         guard statusCode == 401 || statusCode == 403 else { return false }
+        guard !helperSession.refreshedRecently else { return false }
         try await helperSession.refresh()
         return true
     }

@@ -7,11 +7,34 @@ final class HeadersHelperSession: @unchecked Sendable {
     let helper: HeadersHelper
     private let runner: any HeadersHelperRunning
     private let lock = NSLock()
+    private let now: @Sendable () -> Date
     private var headers: [String: String]?
+    private var lastRefreshFinished: Date?
 
-    init(helper: HeadersHelper, runner: any HeadersHelperRunning) {
+    /// How long after a successful refresh a 401 or 403 is treated as final.
+    ///
+    /// A credential that was rejected moments after the helper produced it will not
+    /// be fixed by running the helper again (which may prompt the user each time),
+    /// so the request fails fast. A token that expires mid-session is rejected long
+    /// after the last refresh and still gets one refresh and retry.
+    static let freshnessWindow: TimeInterval = 5
+
+    init(
+        helper: HeadersHelper,
+        runner: any HeadersHelperRunning,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
         self.helper = helper
         self.runner = runner
+        self.now = now
+    }
+
+    /// Whether the helper succeeded within `freshnessWindow`.
+    var refreshedRecently: Bool {
+        lock.withLock {
+            guard let lastRefreshFinished else { return false }
+            return now().timeIntervalSince(lastRefreshFinished) < Self.freshnessWindow
+        }
     }
 
     /// The headers from the last successful run, or nil before the first one.
@@ -23,7 +46,10 @@ final class HeadersHelperSession: @unchecked Sendable {
     /// On failure, throws and keeps the previous headers.
     func refresh() async throws {
         let fresh = try await runner.run(helper)
-        lock.withLock { headers = fresh }
+        lock.withLock {
+            headers = fresh
+            lastRefreshFinished = now()
+        }
     }
 
     /// A session that has already run once, or nil when the server has no helper.

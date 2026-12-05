@@ -27,10 +27,12 @@ extension Server.Configuration {
             return self
         case .sse(var config):
             config.headers = nil
+            config.headersHelper = nil
             config.note = nil
             return .sse(config)
         case .streamableHTTP(var config):
             config.headers = nil
+            config.headersHelper = nil
             config.note = nil
             return .streamableHTTP(config)
         }

@@ -766,4 +766,25 @@ struct ServerStoreTests {
         #expect(!store.isAlreadyAdded(discovered(url: "https://example.com/mcp", helper: nil)))
         #expect(!store.isAlreadyAdded(discovered(url: "https://example.com/other", helper: helper)))
     }
+
+    @Test func isAlreadyAddedMatchesManuallyAddedHelperServer() {
+        let store = makeStore()
+        store.addServer(
+            name: "Saved",
+            configuration: .streamableHTTP(
+                .init(
+                    url: "https://example.com/mcp", headers: ["x-mcp-uri": "u"],
+                    headersHelper: "get-headers")))
+        var discovered = DiscoveredServer(
+            name: "s", client: .claudeCode, origins: [.user],
+            configuration: .streamableHTTP(
+                .init(
+                    url: "https://example.com/mcp",
+                    headers: ["Authorization": "placeholder", "x-mcp-uri": "u"])),
+            bearerToken: nil, warnings: [])
+        discovered.headersHelper = HeadersHelper(
+            command: "h", workingDirectory: "/tmp", environment: [:],
+            removesCredentialVariables: false)
+        #expect(store.isAlreadyAdded(discovered))
+    }
 }

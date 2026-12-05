@@ -32,6 +32,13 @@ private func server(helper: String?, name: String = "S") -> Server {
     return Server(name: name, configuration: config)
 }
 
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_000_000)
+    var now: Date { lock.withLock { date } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
+}
+
 private let home = "/Users/tester"
 private let endpoint = URL(string: "https://e.com")!
 
@@ -76,10 +83,12 @@ struct HeadersHelperSessionTests {
         #expect(helper.removesCredentialVariables)
     }
 
-    private func makeSession(_ runner: FakeRunner) throws -> HeadersHelperSession {
+    private func makeSession(
+        _ runner: FakeRunner, clock: Clock = Clock()
+    ) throws -> HeadersHelperSession {
         let helper = try #require(
             HeadersHelper(server: server(helper: "h"), sidecar: .init(), homeDirectory: home))
-        return HeadersHelperSession(helper: helper, runner: runner)
+        return HeadersHelperSession(helper: helper, runner: runner, now: { clock.now })
     }
 
     @Test func refreshCaches() async throws {
@@ -107,21 +116,52 @@ struct HeadersHelperSessionTests {
     }
 
     @Test func challengeHandling() async throws {
-        let runner = FakeRunner([.success(["A": "1"]), .success(["A": "2"])])
-        let authorizer = HeadersHelperAuthorizer(helperSession: try makeSession(runner))
+        let runner = FakeRunner([.success(["A": "1"]), .success(["A": "2"]), .success(["A": "3"])])
+        let clock = Clock()
+        let session = try makeSession(runner, clock: clock)
+        let authorizer = HeadersHelperAuthorizer(helperSession: session)
         let urlSession = URLSession(configuration: .ephemeral)
-        for code in [401, 403] {
+        try await session.refresh()
+        for (code, expected) in [(401, "2"), (403, "3")] {
+            clock.advance(6)
             let handled = try await authorizer.handleChallenge(
                 statusCode: code, headers: [:], endpoint: endpoint, operationKey: nil,
                 session: urlSession)
             #expect(handled)
+            #expect(session.cachedHeaders == ["A": expected])
         }
-        #expect(runner.runCount == 2)
+        #expect(runner.runCount == 3)
+        clock.advance(6)
         let ignored = try await authorizer.handleChallenge(
             statusCode: 500, headers: [:], endpoint: endpoint, operationKey: nil,
             session: urlSession)
         #expect(!ignored)
+        #expect(runner.runCount == 3)
+    }
+
+    @Test func challengeRightAfterRefreshFailsFast() async throws {
+        let runner = FakeRunner([.success(["A": "1"]), .success(["A": "2"])])
+        let clock = Clock()
+        let session = try makeSession(runner, clock: clock)
+        let authorizer = HeadersHelperAuthorizer(helperSession: session)
+        let urlSession = URLSession(configuration: .ephemeral)
+        try await session.refresh()
+        for code in [401, 403] {
+            let handled = try await authorizer.handleChallenge(
+                statusCode: code, headers: [:], endpoint: endpoint, operationKey: nil,
+                session: urlSession)
+            #expect(!handled)
+        }
+        #expect(runner.runCount == 1)
+        #expect(session.cachedHeaders == ["A": "1"])
+
+        clock.advance(6)
+        let handled = try await authorizer.handleChallenge(
+            statusCode: 401, headers: [:], endpoint: endpoint, operationKey: nil,
+            session: urlSession)
+        #expect(handled)
         #expect(runner.runCount == 2)
+        #expect(session.cachedHeaders == ["A": "2"])
     }
 
     @Test func failingRefreshOnChallengeThrows() async throws {
