@@ -129,15 +129,7 @@ enum MCPServerEntryParser {
                 return issue("invalid URL \"\(url)\"")
             }
             var headers = stringMap(object["headers"], expander: expander) ?? [:]
-            if let key = headers.keys.first(where: {
-                $0.caseInsensitiveCompare("Authorization") == .orderedSame
-            }),
-                let value = headers[key],
-                let token = Self.bearerToken(fromHeaderValue: value)
-            {
-                bearerToken = token
-                headers.removeValue(forKey: key)
-            }
+            bearerToken = extractBearerToken(from: &headers)
             if let raw = object["headersHelper"]?.stringValue,
                 !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
@@ -187,7 +179,61 @@ enum MCPServerEntryParser {
             ))
     }
 
+    /// Applies the headers printed by a server's `headersHelper`.
+    ///
+    /// Helper headers replace static headers with the same name, compared without
+    /// regard to case. A bearer token found at parse time counts as an
+    /// `Authorization` header. Afterwards, an `Authorization: Bearer …` header
+    /// moves to `bearerToken`, as it does at parse time.
+    static func applyingHelperHeaders(
+        _ helperHeaders: [String: String], to server: DiscoveredServer
+    ) -> DiscoveredServer {
+        var result = server
+        var headers = server.configuration.headers ?? [:]
+        if let token = server.bearerToken {
+            headers["Authorization"] = "Bearer \(token)"
+        }
+        for name in helperHeaders.keys.sorted() {
+            for existing in headers.keys where existing.caseInsensitiveCompare(name) == .orderedSame {
+                headers.removeValue(forKey: existing)
+            }
+            headers[name] = helperHeaders[name]
+        }
+        let token = extractBearerToken(from: &headers)
+        let finalHeaders = headers.isEmpty ? nil : headers
+
+        switch server.configuration {
+        case .stdio:
+            return server
+        case .sse(var config):
+            config.headers = finalHeaders
+            result.configuration = .sse(config)
+        case .streamableHTTP(var config):
+            config.headers = finalHeaders
+            result.configuration = .streamableHTTP(config)
+        }
+        result.bearerToken = token
+        result.headersHelper = nil
+        result.warnings.removeAll { $0 == .runsHeadersHelper }
+        return result
+    }
+
     // MARK: - Helpers
+
+    /// Moves an `Authorization: Bearer …` header out of `headers` and returns its token.
+    private static func extractBearerToken(from headers: inout [String: String]) -> String? {
+        guard
+            let key = headers.keys.first(where: {
+                $0.caseInsensitiveCompare("Authorization") == .orderedSame
+            }),
+            let value = headers[key],
+            let token = bearerToken(fromHeaderValue: value)
+        else {
+            return nil
+        }
+        headers.removeValue(forKey: key)
+        return token
+    }
 
     /// A string-to-string map, such as `env` or `headers`, with variables filled in.
     /// Keys are expanded in sorted order so warnings come out in a stable order.

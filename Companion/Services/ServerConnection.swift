@@ -497,26 +497,7 @@ actor MCPServerConnections: ServerConnecting {
                 var env = ProcessInfo.processInfo.environment
 
                 let homePath = FileManager.default.homeDirectoryForCurrentUser.path
-                env["PATH"] = [
-                    "/opt/homebrew/opt/postgresql@17/bin",
-                    "/opt/homebrew/bin",
-                    "/opt/homebrew/sbin",
-                    "/opt/homebrew/opt/asdf/libexec/bin",
-                    "/usr/local/bin",
-                    "/usr/bin",
-                    "/bin",
-                    "/usr/sbin",
-                    "/sbin",
-                    "/usr/local/sbin",
-                    "/opt/local/bin",
-                    "/opt/local/sbin",
-                    "\(homePath)/.local/bin",
-                    "\(homePath)/.cargo/bin",
-                    "\(homePath)/.asdf/shims",
-                    "\(homePath)/.pyenv/shims",
-                    "\(homePath)/.rbenv/shims",
-                    "\(homePath)/.bun/bin",
-                ].joined(separator: ":")
+                env["PATH"] = ProcessSearchPath.value(homeDirectory: homePath)
 
                 if let customEnv = server.configuration.env {
                     for (key, value) in customEnv {

@@ -284,6 +284,67 @@ struct MCPServerEntryParserTests {
         #expect(server.warnings.isEmpty)
     }
 
+    // MARK: - Applying helper headers
+
+    private func helperServer(
+        headers: [String: String]? = nil, bearerToken: String? = nil, sse: Bool = false,
+        warnings: [ImportWarning] = [.runsHeadersHelper]
+    ) -> DiscoveredServer {
+        DiscoveredServer(
+            name: "server", client: .claudeCode, origins: [.user],
+            configuration: sse
+                ? .sse(.init(url: "https://example.com/sse", headers: headers))
+                : .streamableHTTP(.init(url: "https://example.com/mcp", headers: headers)),
+            bearerToken: bearerToken, warnings: warnings,
+            headersHelper: HeadersHelper(
+                command: "x", workingDirectory: "/w", environment: [:],
+                removesCredentialVariables: false))
+    }
+
+    @Test func helperBearerReplacesPlaceholder() {
+        let result = MCPServerEntryParser.applyingHelperHeaders(
+            ["Authorization": "Bearer t", "x-mcp-uri": "u"],
+            to: helperServer(headers: ["Authorization": "placeholder", "x-mcp-uri": "u"]))
+        #expect(result.bearerToken == "t")
+        #expect(result.configuration.headers == ["x-mcp-uri": "u"])
+    }
+
+    @Test func helperHeadersOverrideCaseInsensitively() {
+        let result = MCPServerEntryParser.applyingHelperHeaders(
+            ["x-team": "b"], to: helperServer(headers: ["X-Team": "a"]))
+        #expect(result.configuration.headers == ["x-team": "b"])
+    }
+
+    @Test func earlierBearerTokenIsKeptWithoutHelperAuthorization() {
+        let result = MCPServerEntryParser.applyingHelperHeaders(
+            ["X": "1"], to: helperServer(bearerToken: "old"))
+        #expect(result.bearerToken == "old")
+        #expect(result.configuration.headers == ["X": "1"])
+    }
+
+    @Test func nonBearerHelperAuthorizationReplacesToken() {
+        let result = MCPServerEntryParser.applyingHelperHeaders(
+            ["Authorization": "Basic z"], to: helperServer(bearerToken: "old"))
+        #expect(result.bearerToken == nil)
+        #expect(result.configuration.headers == ["Authorization": "Basic z"])
+    }
+
+    @Test func emptyHelperOutputLeavesHeadersAndToken() {
+        let result = MCPServerEntryParser.applyingHelperHeaders(
+            [:], to: helperServer(headers: ["A": "1"], bearerToken: "old"))
+        #expect(result.bearerToken == "old")
+        #expect(result.configuration.headers == ["A": "1"])
+    }
+
+    @Test func applyingHelperClearsHelperAndItsWarning() {
+        let server = helperServer(
+            sse: true, warnings: [.runsHeadersHelper, .unsupportedField(name: "oauth")])
+        let result = MCPServerEntryParser.applyingHelperHeaders(["A": "1"], to: server)
+        #expect(result.headersHelper == nil)
+        #expect(result.warnings == [.unsupportedField(name: "oauth")])
+        #expect(result.configuration == .sse(.init(url: "https://example.com/sse", headers: ["A": "1"])))
+    }
+
     @Test func disabledEntryIsFlagged() throws {
         let server = try server(#"{"command": "server", "disabled": true}"#)
         #expect(server.warnings == [.disabledInClient])
