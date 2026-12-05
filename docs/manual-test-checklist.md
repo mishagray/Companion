@@ -94,6 +94,47 @@ Record the macOS and Xcode versions with the results.
   Call `toggle-subscriber-updates`.
   Confirm that the resource shows an update notice.
 
+## Import
+
+- [ ] On the welcome screen (no saved servers),
+  click "Import from AI Clients...".
+  Confirm that the sheet scans and lists servers from Claude Code and Claude Desktop,
+  grouped by client and origin (User, Local, Project, Plugin).
+- [ ] If a project lives under `~/Documents`, `~/Desktop`, or `~/Downloads`,
+  confirm that macOS asks for folder access.
+  Deny it, and confirm that the scan still finishes and the folder appears under "Issues".
+- [ ] Confirm that a server whose config uses an undefined `${VAR}`
+  shows a "Needs variable" badge.
+- [ ] Confirm that a server from a project `.mcp.json` that Claude Code hasn't approved
+  shows a "Not approved in Claude Code" badge, and that it can still be checked.
+- [ ] Import a stdio server whose argument contains a space,
+  such as `--header "Authorization: Bearer x"`.
+  Confirm that it connects.
+- [ ] Check two servers and click "Add 2 Servers".
+  Confirm that both appear in the sidebar and connect.
+- [ ] Click the toolbar Import button again.
+  Confirm that the servers you added show "Already added" and can't be checked.
+- [ ] Add a server named like one you're importing, then import it.
+  Confirm that the imported copy gets a name such as "memory (Claude Desktop)".
+- [ ] Import an HTTP server whose config has an `Authorization: Bearer` header.
+  Open Edit Server and confirm that the token is in the bearer token field,
+  not in the headers.
+- [ ] Import a plugin server that uses `headersHelper`, such as the Slack MCP plugin.
+  Confirm the "Runs headersHelper when added" badge
+  and the `headersHelper: <command>` line under the server's URL.
+  After adding, confirm that Edit Server shows the token in the bearer token field,
+  that Headers no longer lists `Authorization`, and that the server connects.
+- [ ] Make a helper fail, for example by temporarily renaming the command it calls.
+  Confirm the alert, then confirm Add Anyway adds the server with its static headers.
+- [ ] Confirm that a project `.mcp.json` server with a helper, in a folder that
+  Claude Code hasn't trusted, shows "headersHelper skipped: folder not trusted".
+- [ ] Confirm that a project `.mcp.json` server that Claude Code hasn't approved
+  shows "headersHelper skipped: not approved in Claude Code" and doesn't run its helper.
+- [ ] Check an import with a slow helper, such as `sleep 5; echo '{}'`, and click Cancel
+  during "Running headers helpers…". Confirm that nothing is added.
+- [ ] After a helper's token expires, open Edit Server, paste a new token,
+  and confirm that the server connects again.
+
 ## Other platforms
 
 - [ ] Build for iOS Simulator and visionOS Simulator.

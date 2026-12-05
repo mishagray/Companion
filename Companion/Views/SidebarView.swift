@@ -49,6 +49,14 @@ struct SidebarView: View {
                     Label("Add Server", systemImage: "plus")
                 }
             }
+            #if os(macOS)
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: { store.presentImportServers() }) {
+                        Label("Import…", systemImage: "square.and.arrow.down")
+                    }
+                    .help("Import servers from AI clients on this Mac")
+                }
+            #endif
         }
         #if !os(macOS)
             .sheet(isPresented: $showingSettings) {

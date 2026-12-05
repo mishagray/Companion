@@ -19,6 +19,8 @@ final class ServerStore {
     enum Sheet: Identifiable {
         case addServer
         case editServer(Server)
+        /// Import from other AI clients. Only presented on macOS.
+        case importServers
 
         var id: String {
             switch self {
@@ -26,6 +28,8 @@ final class ServerStore {
                 return "addServer"
             case .editServer(let server):
                 return "editServer-\(server.id)"
+            case .importServers:
+                return "importServers"
             }
         }
     }
@@ -95,6 +99,10 @@ final class ServerStore {
 
     func presentEditServer(_ server: Server) {
         sheet = .editServer(server)
+    }
+
+    func presentImportServers() {
+        sheet = .importServers
     }
 
     // MARK: - Add, update, remove
