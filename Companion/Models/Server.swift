@@ -21,6 +21,9 @@ struct Server: Identifiable, Hashable, Equatable, Codable, Sendable {
             var url: String
             var headers: [String: String]?
             var note: String?
+            /// A shell command whose JSON output supplies headers on every connect.
+            /// Uses the same key as Claude Code's configuration format.
+            var headersHelper: String?
         }
 
         struct StreamableHTTPConfig: Hashable, Codable, Sendable {
@@ -28,6 +31,9 @@ struct Server: Identifiable, Hashable, Equatable, Codable, Sendable {
             var url: String
             var headers: [String: String]?
             var note: String?
+            /// A shell command whose JSON output supplies headers on every connect.
+            /// Uses the same key as Claude Code's configuration format.
+            var headersHelper: String?
         }
         
         init(stdio command: String, arguments: [String] = []) {
@@ -83,6 +89,14 @@ struct Server: Identifiable, Hashable, Equatable, Codable, Sendable {
                 return config.headers
             case .streamableHTTP(let config):
                 return config.headers
+            }
+        }
+
+        var headersHelper: String? {
+            switch self {
+            case .stdio: return nil
+            case .sse(let config): return config.headersHelper
+            case .streamableHTTP(let config): return config.headersHelper
             }
         }
 

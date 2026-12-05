@@ -436,6 +436,43 @@ struct ServerStoreTests {
         #expect(disconnected.availableTools.isEmpty)
     }
 
+    @Test func renamingServerKeepsHeadersHelperSettings() throws {
+        let settings = InMemoryServerSettings()
+        let store = makeStore(settings: settings)
+        let configuration = Server.Configuration.streamableHTTP(
+            .init(url: "https://example.com/mcp", headersHelper: "get-headers"))
+        let sidecar = ServerSidecarSettings(
+            headersHelperWorkingDirectory: "/work",
+            headersHelperEnvironment: ["A": "1"])
+        store.addServer(
+            name: "Old", configuration: configuration,
+            settings: ServerConnectionSettings(sidecar: sidecar))
+        let server = try #require(store.servers.first)
+
+        store.updateServer(id: server.id, name: "New", configuration: configuration)
+
+        #expect(settings.values["New"]?.headersHelperWorkingDirectory == "/work")
+        #expect(settings.values["New"]?.headersHelperEnvironment == ["A": "1"])
+        #expect(settings.values["Old"] == nil)
+    }
+
+    @Test func removingServerDeletesHeadersHelperSettings() throws {
+        let settings = InMemoryServerSettings()
+        let store = makeStore(settings: settings)
+        store.addServer(
+            name: "Remote",
+            configuration: .streamableHTTP(
+                .init(url: "https://example.com/mcp", headersHelper: "get-headers")),
+            settings: ServerConnectionSettings(
+                sidecar: ServerSidecarSettings(headersHelperWorkingDirectory: "/work")))
+        let server = try #require(store.servers.first)
+        #expect(settings.values["Remote"] != nil)
+
+        store.removeServer(id: server.id)
+
+        #expect(settings.values["Remote"] == nil)
+    }
+
     @Test func removeServerPersistsAndClearsSelection() async throws {
         let configStore = InMemoryConfigStore()
         let store = makeStore(configStore: configStore)

@@ -75,6 +75,51 @@ struct ConfigFileTests {
         #expect(remote.configuration.headers == ["Authorization": "Bearer [REDACTED]"])
     }
 
+    @Test func headersHelperRoundTrips() throws {
+        let config = ConfigFile(servers: [
+            Server(
+                name: "Remote",
+                configuration: .streamableHTTP(
+                    .init(
+                        url: "https://example.com/mcp",
+                        headers: ["x-mcp-uri": "u"],
+                        headersHelper: "/usr/local/bin/get-headers")))
+        ])
+
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(ConfigFile.self, from: data)
+
+        let remote = try #require(decoded.servers.first)
+        #expect(remote.configuration.headersHelper == "/usr/local/bin/get-headers")
+        #expect(String(decoding: data, as: UTF8.self).contains("\"headersHelper\""))
+    }
+
+    @Test func headersHelperIsOmittedWhenNil() throws {
+        let config = ConfigFile(servers: [
+            Server(name: "Remote", configuration: .init(http: "https://example.com/mcp"))
+        ])
+
+        let data = try JSONEncoder().encode(config)
+
+        #expect(!String(decoding: data, as: UTF8.self).contains("headersHelper"))
+    }
+
+    @Test func decodesServersWithoutHeadersHelper() throws {
+        let config = try JSONDecoder().decode(
+            ConfigFile.self, from: Data(Self.sampleJSON.utf8))
+
+        #expect(config.servers.count == 3)
+        #expect(config.servers.allSatisfy { $0.configuration.headersHelper == nil })
+    }
+
+    @Test func decodesHeadersHelperOnSSEServers() throws {
+        let json = #"{"mcpServers": {"S": {"type": "sse", "url": "https://e.com/sse", "headersHelper": "h"}}}"#
+
+        let config = try JSONDecoder().decode(ConfigFile.self, from: Data(json.utf8))
+
+        #expect(config.servers.first?.configuration.headersHelper == "h")
+    }
+
     @Test func serverIDsAreStableAcrossDecodes() throws {
         let first = try JSONDecoder().decode(
             ConfigFile.self, from: Data(Self.sampleJSON.utf8))
