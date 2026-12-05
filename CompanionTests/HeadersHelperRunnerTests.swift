@@ -138,7 +138,8 @@
                 let start = ContinuousClock.now
                 do {
                     _ = try await runner.run(
-                        helper("echo $$ > '\(pidFile)'; sleep 30 | cat", in: directory))
+                        helper(
+                            "echo $$ > '\(pidFile)'; trap '' TERM; sleep 30 | cat", in: directory))
                     Issue.record("Expected a timeout")
                 } catch let error as HeadersHelperError {
                     guard case .timedOut = error else {
@@ -153,7 +154,9 @@
                 let pid = try #require(pid_t(text))
                 // The shell is its own group leader, so its pid is the group id.
                 var gone = false
-                for _ in 0..<40 {
+                // Ignored TERM carries into the pipeline children, so only the SIGKILL
+                // escalation after the grace period can end the group.
+                for _ in 0..<60 {
                     if kill(-pid, 0) == -1, errno == ESRCH {
                         gone = true
                         break
@@ -167,10 +170,21 @@
 
         @Test func cancellingRunKillsHelper() async throws {
             try await withTempDirectory { directory in
+                let pidFile = directory.appending(path: "pid").path(percentEncoded: false)
                 let runner = ShellHeadersHelperRunner(baseEnvironment: basePath)
-                let helper = helper("sleep 30", in: directory)
+                let helper = helper("echo $$ > '\(pidFile)'; sleep 30", in: directory)
                 let task = Task { try await runner.run(helper) }
-                try await Task.sleep(for: .milliseconds(200))
+                var started = false
+                for _ in 0..<100 {
+                    if let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
+                        text.hasSuffix("\n")
+                    {
+                        started = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                #expect(started, "helper never wrote its pid")
                 let start = ContinuousClock.now
                 task.cancel()
                 do {
@@ -181,6 +195,20 @@
                     Issue.record("Unexpected error \(error)")
                 }
                 #expect(ContinuousClock.now - start < .seconds(3))
+
+                let text = try String(contentsOfFile: pidFile, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let pid = try #require(pid_t(text))
+                var gone = false
+                for _ in 0..<60 {
+                    if kill(-pid, 0) == -1, errno == ESRCH {
+                        gone = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                if !gone { kill(-pid, SIGKILL) }
+                #expect(gone, "processes in the helper's group were still running")
             }
         }
 
