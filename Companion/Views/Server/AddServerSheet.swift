@@ -139,6 +139,7 @@ struct AddServerSheet: View {
                             isDisabled: testModel.isTesting
                         )
                         .onChange(of: headersHelper) { testModel.reset() }
+                        .onChange(of: headersHelperWorkingDirectory) { testModel.reset() }
 
                         HTTPAuthFields(
                             bearerToken: $bearerToken,

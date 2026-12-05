@@ -189,7 +189,7 @@ struct HTTPAuthFields: View {
                     .foregroundStyle(.secondary)
             }
 
-            if useOAuth {
+            if useOAuth && oauthUnavailableReason == nil {
                 TextField("OAuth Client ID (optional)", text: $oauthClientID)
                     .textFieldStyle(.roundedBorder)
                     .disableAutocorrection(true)

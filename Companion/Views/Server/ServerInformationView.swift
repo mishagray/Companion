@@ -176,6 +176,19 @@ struct ServerInformationView: View {
                                 .textSelection(.enabled)
                         }
                     #endif
+
+                    if let helper = server.configuration.headersHelper?
+                        .trimmingCharacters(in: .whitespacesAndNewlines), !helper.isEmpty
+                    {
+                        HStack(alignment: .top) {
+                            Text("Headers helper:")
+                                .foregroundColor(.secondary)
+                            Text(helper)
+                                .font(.system(.body, design: .monospaced))
+                                .fontWeight(.medium)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
