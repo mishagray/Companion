@@ -130,6 +130,60 @@
             }
         }
 
+        @Test func timeoutKillsPipelineChildren() async throws {
+            try await withTempDirectory { directory in
+                let pidFile = directory.appending(path: "pid").path(percentEncoded: false)
+                let runner = ShellHeadersHelperRunner(
+                    timeout: .milliseconds(300), baseEnvironment: basePath)
+                let start = ContinuousClock.now
+                do {
+                    _ = try await runner.run(
+                        helper("echo $$ > '\(pidFile)'; sleep 30 | cat", in: directory))
+                    Issue.record("Expected a timeout")
+                } catch let error as HeadersHelperError {
+                    guard case .timedOut = error else {
+                        Issue.record("Unexpected error \(error)")
+                        return
+                    }
+                }
+                #expect(ContinuousClock.now - start < .seconds(3))
+
+                let text = try String(contentsOfFile: pidFile, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let pid = try #require(pid_t(text))
+                // The shell is its own group leader, so its pid is the group id.
+                var gone = false
+                for _ in 0..<40 {
+                    if kill(-pid, 0) == -1, errno == ESRCH {
+                        gone = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                if !gone { kill(-pid, SIGKILL) }
+                #expect(gone, "processes in the helper's group were still running")
+            }
+        }
+
+        @Test func cancellingRunKillsHelper() async throws {
+            try await withTempDirectory { directory in
+                let runner = ShellHeadersHelperRunner(baseEnvironment: basePath)
+                let helper = helper("sleep 30", in: directory)
+                let task = Task { try await runner.run(helper) }
+                try await Task.sleep(for: .milliseconds(200))
+                let start = ContinuousClock.now
+                task.cancel()
+                do {
+                    _ = try await task.value
+                    Issue.record("Expected cancellation")
+                } catch is CancellationError {
+                } catch {
+                    Issue.record("Unexpected error \(error)")
+                }
+                #expect(ContinuousClock.now - start < .seconds(3))
+            }
+        }
+
         @Test func missingWorkingDirectoryFailsToLaunch() async throws {
             let runner = ShellHeadersHelperRunner(baseEnvironment: basePath)
             let missing = HeadersHelper(
