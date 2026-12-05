@@ -115,7 +115,7 @@ struct ImportServersModelTests {
             makeDiscoveredServer("fresh", command: "fresh"),
         ]
         let model = model([StubSource(client: .claudeCode, result: scan)])
-        await model.scan(isAlreadyAdded: { $0 == .stdio(.init(command: "dup")) })
+        await model.scan(isAlreadyAdded: { $0.configuration == .stdio(.init(command: "dup")) })
 
         let dup = try #require(model.rows.first { $0.server.name == "dup" })
         #expect(dup.isAlreadyAdded)
@@ -137,5 +137,99 @@ struct ImportServersModelTests {
         #expect(model.selectedServers.map(\.name) == ["one"])
         model.toggle(row)
         #expect(model.selectedServers.isEmpty)
+    }
+
+    private func helperServer(_ name: String, helper: String?) -> DiscoveredServer {
+        var server = DiscoveredServer(
+            name: name,
+            client: .claudeCode,
+            origins: [.user],
+            configuration: .streamableHTTP(
+                .init(url: "https://example.com/\(name)", headers: ["x-static": "s"])),
+            bearerToken: nil,
+            warnings: [])
+        server.headersHelper = helper.map {
+            HeadersHelper(
+                command: $0, workingDirectory: "/tmp", environment: [:],
+                removesCredentialVariables: false)
+        }
+        return server
+    }
+
+    private func resolutionModel(
+        runner: FakeHeadersHelperRunner, servers: [DiscoveredServer]
+    ) async -> ImportServersModel {
+        var scan = ImportScan()
+        scan.servers = servers
+        let model = ImportServersModel(
+            sources: [StubSource(client: .claudeCode, result: scan)],
+            environment: .test(), helperRunner: runner)
+        await model.scan(isAlreadyAdded: { _ in false })
+        return model
+    }
+
+    @Test func resolveRunsHelpersOnlyForSelectedServersWithHelpers() async throws {
+        let runner = FakeHeadersHelperRunner(results: ["a": .success(["Authorization": "Bearer t"])])
+        let model = await resolutionModel(
+            runner: runner,
+            servers: [
+                helperServer("A", helper: "a"),
+                helperServer("B", helper: nil),
+                helperServer("C", helper: "c"),
+            ])
+        for row in model.rows where row.server.name != "C" { model.toggle(row) }
+
+        let result = await model.resolveSelectedServers()
+
+        #expect(runner.ranCommands == ["a"])
+        #expect(result.servers.map(\.name) == ["A", "B"])
+        #expect(result.servers[0].bearerToken == "t")
+        #expect(result.servers[0].headersHelper == nil)
+        #expect(result.servers[1] == helperServer("B", helper: nil))
+        #expect(result.failures.isEmpty)
+    }
+
+    @Test func resolveKeepsStaticHeadersWhenHelperFails() async throws {
+        let runner = FakeHeadersHelperRunner(
+            results: ["a": .failure(HeadersHelperError.failed(status: 1, message: "nope"))])
+        let server = helperServer("A", helper: "a")
+        let model = await resolutionModel(runner: runner, servers: [server])
+        model.selectAll()
+
+        let result = await model.resolveSelectedServers()
+
+        #expect(result.failures.count == 1)
+        #expect(result.failures[0].serverName == "A")
+        #expect(result.failures[0].message.contains("nope"))
+        #expect(result.servers == [server])
+        #expect(result.servers[0].configuration.headers == ["x-static": "s"])
+    }
+
+    @Test func resolveSetsAndClearsIsResolving() async {
+        let runner = FakeHeadersHelperRunner(results: ["a": .success([:])])
+        let model = await resolutionModel(
+            runner: runner, servers: [helperServer("A", helper: "a")])
+        model.selectAll()
+        #expect(!model.isResolving)
+        _ = await model.resolveSelectedServers()
+        #expect(!model.isResolving)
+    }
+}
+
+/// Returns canned results per command and records the commands it ran.
+private final class FakeHeadersHelperRunner: HeadersHelperRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private let results: [String: Result<[String: String], Error>]
+    private var commands: [String] = []
+
+    init(results: [String: Result<[String: String], Error>]) {
+        self.results = results
+    }
+
+    var ranCommands: [String] { lock.withLock { commands } }
+
+    func run(_ helper: HeadersHelper) async throws -> [String: String] {
+        lock.withLock { commands.append(helper.command) }
+        return try (results[helper.command] ?? .success([:])).get()
     }
 }

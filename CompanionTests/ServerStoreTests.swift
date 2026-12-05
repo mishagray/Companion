@@ -705,4 +705,28 @@ struct ServerStoreTests {
         #expect(!store.isAlreadyAdded(.stdio(.init(command: "uvx"))))
         #expect(!store.isAlreadyAdded(.init(http: "https://example.com/mcp")))
     }
+
+    @Test func isAlreadyAddedIgnoresHeadersForHelperServers() {
+        let store = makeStore()
+        store.addServer(
+            name: "Saved",
+            configuration: .streamableHTTP(
+                .init(url: "https://example.com/mcp", headers: ["x-mcp-uri": "u"])))
+        func discovered(url: String, helper: HeadersHelper?) -> DiscoveredServer {
+            var server = DiscoveredServer(
+                name: "s", client: .claudeCode, origins: [.user],
+                configuration: .streamableHTTP(
+                    .init(url: url, headers: ["Authorization": "placeholder", "x-mcp-uri": "u"])),
+                bearerToken: nil, warnings: [])
+            server.headersHelper = helper
+            return server
+        }
+        let helper = HeadersHelper(
+            command: "h", workingDirectory: "/tmp", environment: [:],
+            removesCredentialVariables: false)
+
+        #expect(store.isAlreadyAdded(discovered(url: "https://example.com/mcp", helper: helper)))
+        #expect(!store.isAlreadyAdded(discovered(url: "https://example.com/mcp", helper: nil)))
+        #expect(!store.isAlreadyAdded(discovered(url: "https://example.com/other", helper: helper)))
+    }
 }

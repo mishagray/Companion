@@ -34,17 +34,29 @@ final class ImportServersModel {
     private(set) var checkedLocations: [String] = []
     private(set) var isScanning = false
     private(set) var hasScanned = false
+    private(set) var isResolving = false
     var selectedIDs: Set<String> = []
 
     private let sources: [any MCPConfigSource]
     private let environment: ImportEnvironment
+    private let helperRunner: any HeadersHelperRunning
+
+    /// A `headersHelper` that failed when the user added servers.
+    struct HelperFailure: Identifiable, Hashable {
+        let serverName: String
+        let message: String
+
+        var id: String { "\(serverName)|\(message)" }
+    }
 
     init(
         sources: [any MCPConfigSource] = MCPConfigSources.all,
-        environment: ImportEnvironment = .live
+        environment: ImportEnvironment = .live,
+        helperRunner: any HeadersHelperRunning = ShellHeadersHelperRunner()
     ) {
         self.sources = sources
         self.environment = environment
+        self.helperRunner = helperRunner
     }
 
     var rows: [Row] { groups.flatMap(\.rows) }
@@ -57,7 +69,7 @@ final class ImportServersModel {
     }
 
     /// Scans every source. File I/O runs in a detached task.
-    func scan(isAlreadyAdded: (Server.Configuration) -> Bool) async {
+    func scan(isAlreadyAdded: (DiscoveredServer) -> Bool) async {
         isScanning = true
         let sources = self.sources
         let environment = self.environment
@@ -73,6 +85,34 @@ final class ImportServersModel {
         selectedIDs = []
         isScanning = false
         hasScanned = true
+    }
+
+    /// Runs the `headersHelper` of each checked server that has one
+    /// and merges its output into the server, keeping list order.
+    /// A server whose helper fails is returned unchanged, with a failure recorded.
+    func resolveSelectedServers() async -> (
+        servers: [DiscoveredServer], failures: [HelperFailure]
+    ) {
+        isResolving = true
+        defer { isResolving = false }
+        var servers: [DiscoveredServer] = []
+        var failures: [HelperFailure] = []
+        for server in selectedServers {
+            guard let helper = server.headersHelper else {
+                servers.append(server)
+                continue
+            }
+            do {
+                let headers = try await helperRunner.run(helper)
+                servers.append(MCPServerEntryParser.applyingHelperHeaders(headers, to: server))
+            } catch {
+                servers.append(server)
+                failures.append(
+                    HelperFailure(
+                        serverName: server.name, message: error.localizedDescription))
+            }
+        }
+        return (servers, failures)
     }
 
     func toggle(_ row: Row) {
@@ -119,7 +159,7 @@ final class ImportServersModel {
     /// and groups them by client and first origin.
     private static func groups(
         for servers: [DiscoveredServer],
-        isAlreadyAdded: (Server.Configuration) -> Bool
+        isAlreadyAdded: (DiscoveredServer) -> Bool
     ) -> [SourceGroup] {
         func key(_ server: DiscoveredServer) -> (Int, Int, String, String) {
             let origin = server.origins.first ?? .user
@@ -132,7 +172,7 @@ final class ImportServersModel {
         var groups: [SourceGroup] = []
         for server in servers.sorted(by: { key($0) < key($1) }) {
             let origin = server.origins.first ?? .user
-            let row = Row(server: server, isAlreadyAdded: isAlreadyAdded(server.configuration))
+            let row = Row(server: server, isAlreadyAdded: isAlreadyAdded(server))
             if let last = groups.last, last.client == server.client, last.origin == origin {
                 groups[groups.count - 1].rows.append(row)
             } else {

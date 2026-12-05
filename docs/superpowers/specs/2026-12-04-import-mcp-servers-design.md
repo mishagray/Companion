@@ -212,6 +212,42 @@ For each server, in order:
 `isAlreadyAdded(_ configuration: Server.Configuration) -> Bool`.
 It's true when an existing server has an equal `configuration`.
 The match is on configuration, not name.
+An overload takes a `DiscoveredServer`.
+For a server with a `headersHelper` it matches on transport and URL alone,
+ignoring headers and note, because importing replaces its headers with the helper's output.
+
+### `headersHelper`
+
+The scan never runs a helper.
+The parser records the command on `DiscoveredServer.headersHelper`,
+with the working directory and environment Claude Code would use.
+When the user clicks Add, `ImportServersModel.resolveSelectedServers()`
+runs the helper of each checked server that has one,
+through `HeadersHelperRunning` (`ShellHeadersHelperRunner`, macOS only),
+and passes the output to `MCPServerEntryParser.applyingHelperHeaders(_:to:)`.
+
+- The command runs with `/bin/sh -c` and must print a JSON object of strings.
+  It is given up on after 10 seconds.
+- Helper headers override static headers with the same name, compared without regard to case.
+  The `Authorization: Bearer` rule then runs on the merged headers,
+  so the token goes to the Keychain and the helper isn't saved.
+- The environment adds `CLAUDE_CODE_MCP_SERVER_NAME`, `CLAUDE_CODE_MCP_SERVER_URL`,
+  and, for plugin servers, `CLAUDE_PLUGIN_ROOT`.
+- The working directory is the plugin root for plugin servers,
+  the project directory for project and local servers,
+  and `~/.claude` for user servers.
+- Project `.mcp.json` and local-scope helpers run only when `~/.claude.json` has
+  `hasTrustDialogAccepted == true` for the project.
+  Otherwise the server keeps its static headers and shows
+  "headersHelper skipped: folder not trusted".
+- For project `.mcp.json` and plugin helpers, inherited variables that look like
+  credentials (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AUTH`; `GIT_CONFIG_KEY_<n>` is kept)
+  and `ANTHROPIC_CUSTOM_HEADERS` are removed.
+- While helpers run, the sheet shows a spinner.
+  If any fail, an alert lists each "<server>: <message>" with Add Anyway and Cancel.
+  Add Anyway adds all checked servers, the failed ones with their static headers.
+  Cancel leaves the sheet open.
+- Claude Desktop doesn't document `headersHelper`, so it stays flagged as an unsupported field.
 
 ## UI and data flow
 
@@ -322,6 +358,10 @@ Fixtures are modeled on real Claude Code and Claude Desktop config shapes.
    then `ImportServersModel`, `ImportServersSheet`, the entry points,
    and the checklist update
 
+**Follow-up: native `headersHelper` support.**
+Store it in the server config, run on every connect, and re-run on 401/403 via
+`HTTPClientAuthorizer` (see the TODO in `HeadersHelperRunner.swift`).
+
 **PR 2: Gemini CLI.**
 Reads `~/.gemini/settings.json` and `<project>/.gemini/settings.json`.
 Maps `httpUrl` → streamable HTTP and `url` → SSE.
@@ -340,7 +380,7 @@ and a minimal parser for the `[mcp_servers.*]` tables only.
 - Two-way sync, or watching config files for changes
 - Claude Desktop extensions (`.dxt`)
 - Filling in `${VAR}` from the user's shell environment
-- Running `headersHelper` scripts
+- Running `headersHelper` at connect time or on a 401 (import runs it once, when the server is added)
 - Import on iOS and visionOS
 - Working directories: stdio servers run in Companion's working directory,
   not the project folder, so relative paths in project or local servers may fail

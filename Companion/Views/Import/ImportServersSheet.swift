@@ -10,6 +10,13 @@
         @Environment(ServerStore.self) private var store
         @State private var model = ImportServersModel()
         @State private var showsIssues = false
+        @State private var pendingResolution: PendingResolution?
+
+        /// Helper failures waiting for the user to choose Add Anyway or Cancel.
+        private struct PendingResolution {
+            var servers: [DiscoveredServer]
+            var failures: [ImportServersModel.HelperFailure]
+        }
 
         var body: some View {
             VStack(spacing: 0) {
@@ -28,9 +35,9 @@
 
                 ServerFormButtons(
                     cancelAction: onCancel,
-                    saveAction: { onImport(model.selectedServers) },
+                    saveAction: addSelected,
                     saveTitle: addTitle,
-                    isValid: !model.selectedIDs.isEmpty
+                    isValid: !model.selectedIDs.isEmpty && !model.isResolving
                 )
             }
             .frame(width: 600, height: 560)
@@ -38,6 +45,36 @@
             .task {
                 await model.scan(isAlreadyAdded: { store.isAlreadyAdded($0) })
             }
+            .alert(
+                "Couldn't Run headersHelper",
+                isPresented: Binding(
+                    get: { pendingResolution != nil },
+                    set: { if !$0 { pendingResolution = nil } }
+                ),
+                presenting: pendingResolution
+            ) { pending in
+                Button("Add Anyway") { onImport(pending.servers) }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(failureMessage(pending.failures))
+            }
+        }
+
+        private func addSelected() {
+            Task {
+                let result = await model.resolveSelectedServers()
+                if result.failures.isEmpty {
+                    onImport(result.servers)
+                } else {
+                    pendingResolution = PendingResolution(
+                        servers: result.servers, failures: result.failures)
+                }
+            }
+        }
+
+        private func failureMessage(_ failures: [ImportServersModel.HelperFailure]) -> String {
+            failures.map { "\($0.serverName): \($0.message)" }.joined(separator: "\n")
+                + "\n\nAdd Anyway keeps the static headers from the config file."
         }
 
         private var addTitle: String {
@@ -49,6 +86,8 @@
         private var content: some View {
             if !model.hasScanned || model.isScanning {
                 ProgressView("Scanning for MCP servers…")
+            } else if model.isResolving {
+                ProgressView("Running headers helpers…")
             } else {
                 VStack(spacing: 0) {
                     if !model.groups.isEmpty {

@@ -19,6 +19,22 @@ extension Server.Configuration {
             return .streamableHTTP(config)
         }
     }
+
+    /// The configuration without headers or note. Stdio is unchanged.
+    var withoutHeaders: Server.Configuration {
+        switch self {
+        case .stdio:
+            return self
+        case .sse(var config):
+            config.headers = nil
+            config.note = nil
+            return .sse(config)
+        case .streamableHTTP(var config):
+            config.headers = nil
+            config.note = nil
+            return .streamableHTTP(config)
+        }
+    }
 }
 
 extension ServerStore {
@@ -26,6 +42,18 @@ extension ServerStore {
     func isAlreadyAdded(_ configuration: Server.Configuration) -> Bool {
         let target = configuration.normalizedForImport
         return servers.contains { $0.configuration.normalizedForImport == target }
+    }
+
+    /// Whether a saved server already matches this discovered server.
+    ///
+    /// A server with a `headersHelper` is matched on transport and URL alone,
+    /// because importing it replaces its headers with the helper's output.
+    func isAlreadyAdded(_ server: DiscoveredServer) -> Bool {
+        guard server.headersHelper != nil else { return isAlreadyAdded(server.configuration) }
+        let target = server.configuration.normalizedForImport.withoutHeaders
+        return servers.contains {
+            $0.configuration.normalizedForImport.withoutHeaders == target
+        }
     }
 
     /// A free name for an imported server.
